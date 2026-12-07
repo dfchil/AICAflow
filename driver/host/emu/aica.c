@@ -443,13 +443,15 @@ static void dsp_step(aica_t *chip) {
 static const int32_t adpcm_quant_table[8] = {230, 230, 230, 230, 307, 409, 512, 614};
 static const int32_t adpcm_multiplier[8] = {1, 3, 5, 7, 9, 11, 13, 15};
 
-static void adpcm_decode_next(aica_t *chip, aica_voice_t *v, uint32_t sa, uint32_t lsa) {
+/* at is the sample to read: the count decoded, except in a long stream's
+ * loop, where the samples after the loop's end are its first ones again. */
+static void adpcm_decode_next(aica_t *chip, aica_voice_t *v, uint32_t sa, uint32_t lsa, uint32_t at) {
     if (v->adpcm_decoded == lsa && !v->loop_saved) {
         v->loop_signal = v->adpcm_current;
         v->loop_quant = v->adpcm_quant;
         v->loop_saved = true;
     }
-    uint32_t n = v->adpcm_decoded;
+    uint32_t n = at;
     uint8_t byte = chip->ram[(sa + n / 2) & (AICA_RAM_BYTES - 1u)];
     uint32_t delta = (byte >> ((n & 1) * 4)) & 15;
     int32_t x = (v->adpcm_quant * adpcm_multiplier[delta & 7]) / 8;
@@ -508,9 +510,15 @@ static bool voice_sample(aica_t *chip, uint32_t ch, float *out) {
         a = (int8_t)chip->ram[(sa + index) & (AICA_RAM_BYTES - 1u)] * 256;
         b = (int8_t)chip->ram[(sa + next) & (AICA_RAM_BYTES - 1u)] * 256;
     } else {
-        while (v->adpcm_decoded < index + 2) adpcm_decode_next(chip, v, sa, lsa);
+        /* A long stream (PCMS 3) decodes on through its loop: the sample
+         * after the last is the loop's first, not the data behind the end. */
+        bool stream = pcms == 3 && loop && lea > lsa;
+        while (v->adpcm_decoded < index + 2) {
+            uint32_t n = v->adpcm_decoded;
+            adpcm_decode_next(chip, v, sa, lsa, stream && n >= lea ? lsa + (n - lea) : n);
+        }
         a = v->adpcm_previous;
-        b = index + 1 < lea ? v->adpcm_current : a;
+        b = index + 1 < lea || stream ? v->adpcm_current : a;
     }
     float sample = (float)a + (float)(b - a) * (float)frac * (1.0f / 4096.0f);
 
@@ -529,8 +537,10 @@ static bool voice_sample(aica_t *chip, uint32_t ch, float *out) {
             uint32_t length = (lea - lsa) << 12;
             while ((v->position >> 12) >= lea) v->position -= length;
             if (pcms >= 2) {
-                /* Resume decoding at LSA; PCMS 2 also restores the predictor. */
-                v->adpcm_decoded = lsa;
+                /* Resume decoding at LSA; PCMS 2 also restores the predictor.
+                 * A long stream has decoded the loop's first sample already. */
+                v->adpcm_decoded = pcms == 3 && v->adpcm_decoded >= lea ?
+                    v->adpcm_decoded - (lea - lsa) : lsa;
                 if (pcms == 2 && v->loop_saved) {
                     v->adpcm_current = v->loop_signal;
                     v->adpcm_quant = v->loop_quant;
