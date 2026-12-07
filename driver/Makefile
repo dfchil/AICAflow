@@ -89,12 +89,22 @@ scenes-check:
 	python3 tests/make_fixtures.py build
 	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/check_scenes.c sh4/libaicaflow_host.a -o build/check_scenes.elf
 
+# Stream channels on the console (tests/check_stream.c): eight seconds of PCM16
+# stereo beside bank uploads, then eight of ADPCM mono. Listen as well: both
+# tones are steady.
+stream-check:
+	$(MAKE) -C arm7
+	$(MAKE) -C sh4
+	mkdir -p build
+	python3 tests/make_fixtures.py build
+	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/check_stream.c sh4/libaicaflow_host.a -o build/check_stream.elf
+
 upload-bench:
 	$(MAKE) -C arm7
 	$(MAKE) -C sh4
 	mkdir -p build
 	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/bench_upload.c sh4/libaicaflow_host.a -o build/bench_upload.elf
 
-.PHONY: smoke check layout timer-check song-check commands-check banks-check scenes-check upload-bench
+.PHONY: smoke check layout timer-check song-check commands-check banks-check scenes-check stream-check upload-bench
 
 build/test_protocol build/test_bank build/test_bank_trusted build/test_dsp build/afx_validate: $(wildcard format/include/aicaflow/*.h) include/aicaflow/firmware.h
