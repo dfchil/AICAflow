@@ -156,6 +156,13 @@ static void event_work(const afx_event_t *event, uint32_t *commands, uint32_t *w
     }
 }
 
+/* Whether a NUL lies in the bytes: the Katana SDK's C library has no memchr. */
+static int has_nul(const uint8_t *p, uint32_t bytes) {
+    for (uint32_t i = 0; i < bytes; ++i)
+        if (!p[i]) return 1;
+    return 0;
+}
+
 static afx_result_t stream_validate(const uint8_t *image, const afx_file_header_t *h,
                                      afx_validation_profile_t *profile) {
     uint32_t cursor = h->stream_offset, end = cursor + h->stream_size;
@@ -268,7 +275,7 @@ afx_result_t afx_scene_validate(const void *data, uint32_t size, afx_scene_heade
             while (rbl < 3 && e.block_bytes != AFX_SCENE_RING_MIN_BYTES << rbl) ++rbl;
             if (e.block_bytes != AFX_SCENE_RING_MIN_BYTES << rbl) return AFX_BAD_BOUNDS;
         }
-        if (e.name && (e.name < names || e.name >= size || !memchr(file + e.name, 0, size - e.name)))
+        if (e.name && (e.name < names || e.name >= size || !has_nul(file + e.name, size - e.name)))
             return AFX_BAD_BOUNDS;
         if (e.name && !file[e.name]) return AFX_BAD_FORMAT;
         for (uint32_t j = 0; j < i; ++j) {
