@@ -33,6 +33,7 @@ typedef struct {
  * calls while afx_bank_load_file runs: it waits out the driver lock they take,
  * and it does not hold that lock while it reads the file. */
 int afx_bank_load_memory(afx_bank_t *bank, const void *data, uint32_t size);
+/* Not in a library built with AFX_NO_FILE_IO, nor is afx_flow_seek_index_load_file(). */
 int afx_bank_load_file(afx_bank_t *bank, const char *path);
 int afx_bank_release(afx_bank_t *bank);
 

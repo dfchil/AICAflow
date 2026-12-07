@@ -63,6 +63,9 @@ static int decode_seek_header(const void *data, uint32_t size, seek_header_t *ou
     return AFX_OK;
 }
 
+/* AFX_NO_FILE_IO leaves out the loads from a file, for a program whose C
+ * library has no files; it loads from memory instead. */
+#ifndef AFX_NO_FILE_IO
 static void *bank_buffer_alloc(void) {
 #if defined(__sh__)
     return memalign(AFX_UPLOAD_ALIGN, BANK_BUFFER_BYTES);
@@ -109,6 +112,7 @@ done:
     free(buffer);
     return result;
 }
+#endif
 
 int bank_upload(afx_bank_t *bank, const void *data, uint32_t size, uint32_t place,
                 uint32_t place_bytes) {
@@ -133,6 +137,7 @@ int afx_bank_load_memory(afx_bank_t *bank, const void *data, uint32_t size) {
     return bank_upload(bank, data, size, 0, 0);
 }
 
+#ifndef AFX_NO_FILE_IO
 int afx_bank_load_file(afx_bank_t *bank, const char *path) {
     uint8_t raw[AFX_BANK_HEADER_BYTES];
     bank_header_t header;
@@ -150,6 +155,7 @@ done:
     fclose(file);
     return result;
 }
+#endif
 
 int afx_bank_release(afx_bank_t *bank) {
     if (!bank) return -AFX_BAD_BOUNDS;
@@ -191,6 +197,7 @@ int afx_flow_seek_index_load_memory(afx_asset_t flow, const void *data, uint32_t
     return AFX_OK;
 }
 
+#ifndef AFX_NO_FILE_IO
 int afx_flow_seek_index_load_file(afx_asset_t flow, const char *path) {
     FILE *file;
     long bytes;
@@ -209,3 +216,4 @@ int afx_flow_seek_index_load_file(afx_asset_t flow, const char *path) {
     fclose(file);
     return result;
 }
+#endif
