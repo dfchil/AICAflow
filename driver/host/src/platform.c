@@ -133,7 +133,12 @@ static bool catch_up(aica_t *c) {
         aica_render(c, discard, n);
         left -= n;
     }
-    g_last_advance_us += (uint64_t)frames * 1000000u / AICA_RATE;
+    /* Carry the part of a microsecond: dropped at each call, it makes a chip
+     * that is polled every sample or two run some per cent fast. */
+    static uint32_t fraction;
+    uint64_t advanced = (uint64_t)frames * 1000000u + fraction;
+    g_last_advance_us += advanced / AICA_RATE;
+    fraction = (uint32_t)(advanced % AICA_RATE);
     return true;
 }
 
