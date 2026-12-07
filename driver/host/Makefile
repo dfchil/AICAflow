@@ -23,7 +23,7 @@ DEFS := -D_GNU_SOURCE -DAFX_VALIDATE_ASSETS=$(AFX_VALIDATE_ASSETS) -fno-strict-a
 LIB_SRCS := emu/aica.c src/firmware.c src/platform.c \
 	../sh4/src/allocator.c ../sh4/src/bank.c ../sh4/src/dma.c ../sh4/src/dsp.c \
 	../sh4/src/dsp_prefabs.c ../sh4/src/dsp_scene.c ../sh4/src/flow.c \
-	../sh4/src/instance.c ../sh4/src/ipc.c ../sh4/src/scene.c \
+	../sh4/src/instance.c ../sh4/src/ipc.c ../sh4/src/scene.c ../sh4/src/stream.c \
 	../common/firmware.c ../format/src/codec.c
 LIB_HEADERS := $(wildcard emu/*.h src/*.h shim/*.h shim/*/*.h include/aicaflow/*.h ../sh4/src/*.h \
 	../arm7/driver.c ../arm7/*.h \
@@ -72,7 +72,7 @@ $(WEB_BUILD)/%.o: %.c $(LIB_HEADERS)
 TEST_BUILD := build/test
 TEST_CFLAGS := -std=gnu2x -O2 -g $(WARNINGS) $(SANITIZE) $(DEFS) -pthread
 EXPAND := python3 tests/expand_embed.py
-CHECKS := check_song check_commands check_banks check_scenes check_timer
+CHECKS := check_song check_commands check_banks check_scenes check_timer check_stream
 
 $(TEST_BUILD)/libaicaflow_test.a: $(LIB_SRCS) $(LIB_HEADERS)
 	@mkdir -p $(TEST_BUILD)/lib
@@ -101,13 +101,18 @@ $(TEST_BUILD)/test_host: $(TEST_BUILD)/src/test_host.c tests/host_clock.c tests/
 	$(CC) $(TEST_CFLAGS) -Itests -Iemu -Iinclude -I../sh4/include -I../include -I../format/include \
 		$< tests/host_clock.c $(TEST_BUILD)/libaicaflow_test.a -lm -o $@
 
+$(TEST_BUILD)/test_stream: $(TEST_BUILD)/src/test_stream.c tests/host_clock.c tests/kos.h $(TEST_BUILD)/libaicaflow_test.a
+	$(CC) $(TEST_CFLAGS) -Itests -Iemu -Iinclude -I../sh4/include -I../include -I../format/include \
+		$< tests/host_clock.c $(TEST_BUILD)/libaicaflow_test.a -lm -o $@
+
 $(TEST_BUILD)/check_%: $(TEST_BUILD)/src/check_%.c tests/host_clock.c tests/kos.h $(TEST_BUILD)/libaicaflow_test.a
 	$(CC) $(TEST_CFLAGS) -Wno-unused-parameter -Itests -Iinclude -I../sh4/include -I../include -I../format/include \
 		$< tests/host_clock.c $(TEST_BUILD)/libaicaflow_test.a -lm -o $@
 
-check: $(TEST_BUILD)/test_aica $(TEST_BUILD)/test_host $(addprefix $(TEST_BUILD)/,$(CHECKS))
+check: $(TEST_BUILD)/test_aica $(TEST_BUILD)/test_host $(TEST_BUILD)/test_stream $(addprefix $(TEST_BUILD)/,$(CHECKS))
 	$(TEST_BUILD)/test_aica
 	$(TEST_BUILD)/test_host
+	$(TEST_BUILD)/test_stream
 	@for check in $(CHECKS); do echo "== $$check"; $(TEST_BUILD)/$$check || exit 1; done
 
 # The same checks built with Emscripten, without threads, run under Node: the

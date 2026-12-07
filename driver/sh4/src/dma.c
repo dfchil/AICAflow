@@ -1,8 +1,13 @@
 #include "host_internal.h"
 
+bool (*g_stream_dma_active)(void);
+void (*g_stream_dma_kick)(void);
+void (*g_streams_reset)(void);
+
 void upload_dma_complete(void *ignored) {
     (void)ignored;
     g_upload_dma_done = true;
+    if (g_stream_dma_kick) g_stream_dma_kick();
 }
 void upload_dma_wait(void) {
     while (g_upload_dma_asset && !g_upload_dma_done) thd_pass();
@@ -147,8 +152,10 @@ int afx_sample_bank_stream_dma_begin(afx_asset_t asset, uint32_t byte_offset,
     g_upload_dma_offset = byte_offset;
     g_upload_dma_stream = true;
     g_upload_dma_done = false;
-    if (spu_dma_transfer((void *)data, bank->addr + byte_offset, padded, 0,
-                         upload_dma_complete, NULL)) {
+    /* A stream's batch on the channel is over in a few milliseconds. */
+    while (spu_dma_transfer((void *)data, bank->addr + byte_offset, padded, 0,
+                            upload_dma_complete, NULL)) {
+        if (g_stream_dma_active && g_stream_dma_active()) { thd_pass(); continue; }
         g_upload_dma_asset = AFX_ASSET_INVALID;
         g_upload_dma_bytes = g_upload_dma_offset = 0;
         g_upload_dma_stream = false;

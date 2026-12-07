@@ -96,6 +96,7 @@ bool allocator_reset(uint32_t dynamic_base) {
     g_dsp_ring = g_dsp_ring_bytes = 0;
     g_dsp_ring_placed = false;
     scenes_reset();
+    if (g_streams_reset) g_streams_reset();
     g_dsp_return_left = g_dsp_return_right = 0;
     g_next_sequence = 1;
     if (!dynamic_base || dynamic_base >= g_asset_limit || !reserve_free(1))

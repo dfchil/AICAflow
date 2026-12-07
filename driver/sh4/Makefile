@@ -6,7 +6,7 @@ INCLUDES := -Iinclude -I../include -I../format/include
 # The validation mode is part of flow's object name, so an object built for
 # the other mode is never picked up.
 FLOW_OBJ := build/flow.validate$(AFX_VALIDATE_ASSETS).o
-HOST_OBJS := build/allocator.o build/dma.o build/instance.o build/ipc.o build/dsp_scene.o build/scene.o
+HOST_OBJS := build/allocator.o build/dma.o build/instance.o build/ipc.o build/dsp_scene.o build/scene.o build/stream.o
 OBJS := $(HOST_OBJS) $(FLOW_OBJ) build/dsp.o build/dsp_prefabs.o build/bank.o build/codec.o build/firmware.o
 LIB := libaicaflow_host.a
 
@@ -26,7 +26,7 @@ $(LIB): $(OBJS) FORCE
 
 FORCE:
 
-$(HOST_OBJS): build/%.o: src/%.c src/host_internal.h include/aicaflow/host.h ../include/aicaflow/protocol.h ../format/include/aicaflow/codec.h
+$(HOST_OBJS): build/%.o: src/%.c src/host_internal.h include/aicaflow/host.h include/aicaflow/stream.h ../include/aicaflow/protocol.h ../format/include/aicaflow/codec.h
 	@mkdir -p build
 	$(KOS_WRAPPER) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
