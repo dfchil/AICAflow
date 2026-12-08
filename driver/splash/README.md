@@ -38,6 +38,13 @@ afx_splash_run(&options);
 `afx_splash_run` owns the screen until the splash is over. It draws a PVR
 scene a frame, and START or A on any controller skips it (`.skippable`).
 
+Called before the program starts the PVR, `afx_splash_run` starts it itself
+in 24-bit colour (a 32-bit framebuffer), so the fades, the background and the
+edges are smooth instead of dithered. It shuts the PVR down again and sets
+the program's pixel mode back before it returns; the program then calls
+`pvr_init` as usual. Called with the PVR running, it draws in the program's
+own mode, as the per-frame calls always do.
+
 A program with a frame loop of its own drives the splash itself:
 
 | Call | When |
@@ -53,7 +60,8 @@ Clear the screen to `afx_splash_background()`.
 
 Before the splash:
 
-- **PVR:** initialised with the opaque and translucent lists. The defaults do.
+- **PVR:** initialised with the opaque and translucent lists (the defaults
+  do), except for `afx_splash_run`, which starts its own when there is none.
 - **AICAflow:** initialised, for the sound. With `.sound = false` the splash
   plays silently.
 - **DSP:** the splash installs its own DSP program, bank and flow. By the
@@ -83,6 +91,9 @@ thd_join(loader, NULL);
   returns true, then fades out. A program that is ready sooner sees the
   normal splash.
 - **Skipping:** a skip fades out as soon as `ready` is true.
+- **Textures:** only if the program started its PVR before the splash. With
+  the splash's own 24-bit PVR the thread reads files into memory and the
+  program uploads its textures after its own `pvr_init`.
 - **What the thread may load:** files and textures, but nothing from
   AICAflow until the splash is over: no banks, flows, scenes or DSP programs.
   The thread can read them into memory and the program uploads them after.
