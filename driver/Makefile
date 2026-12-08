@@ -15,6 +15,7 @@ check: smoke
 	python3 tests/test_arm7.py
 	cd .. && python3 tools/test/test_dynamic_sfx.py
 	cd .. && python3 tools/test/test_afx_tuner_properties.py
+	cd .. && python3 tools/test/test_soundtest.py
 	cd .. && PYTHONPATH=tools/tuner python3 tools/test/test_afx_tuner_client.py
 	cd .. && PYTHONPATH=tools/tuner python3 tools/test/test_afx_tuner_example.py
 
