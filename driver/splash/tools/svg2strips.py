@@ -7,7 +7,8 @@ every frame along its normal to make three strips per stroke: an opaque core and
 one-pixel alpha feather on each side. Doing the offsets at run time keeps the feather one
 pixel wide at any zoom. Round caps and sharp round joins come from turning the
 cross-section around the point inside the same strips. Colours are the dark-mode palette
-blended over the background, gradients evaluated per frame. No textures.
+with each stroke's opacity as alpha, gradients evaluated per frame; the program blends them
+over its background at run time. No textures.
 
 Handles only what the AICAflow logo files use: groups with stroke and fill, classes from
 the file's palette, translate/scale/rotate transforms, paths with M L H V Q A Z and h v,
@@ -21,8 +22,15 @@ NS = "{http://www.w3.org/2000/svg}"
 def hexrgb(s):
     s = s.lstrip("#"); return tuple(int(s[i:i+2], 16) for i in (0, 2, 4))
 
-def blend(rgb, a, bg):
-    return tuple(round(c*a + b*(1 - a)) for c, b in zip(rgb, bg))
+def exact565(hexstr):
+    """The nearest colour RGB565 holds exactly (red and blue in steps of 8, green
+    in steps of 4), so a flat area of it shows no dither in 16-bit modes."""
+    rgb = hexrgb(hexstr)
+    q = [min(255, round(c/step)*step) for c, step in zip(rgb, (8, 4, 8))]
+    return "#" + "".join(f"{c:02x}" for c in q)
+
+def with_alpha(rgb, a):
+    return (round(a*255),) + tuple(round(c) for c in rgb)
 
 # ---- transforms (2x3 affine) ----
 def mul(a, b):
@@ -187,18 +195,18 @@ def frames_for(pts, closed, r, px):
         a1 = ang(norms[-1]); fr += turn(p[-1], a1, a1 + math.pi, segs[-1:])
     return fr
 
-def build(svg_path, palette, bg, px):
+def build(svg_path, palette, px):
     root = ET.parse(svg_path).getroot()
     grads = {}
     for g in root.iter(NS + "linearGradient"):
         stops = [(float(s.get("offset")), hexrgb(s.get("stop-color"))) for s in g.findall(NS + "stop")]
         grads[g.get("id")] = (float(g.get("x1")), float(g.get("x2")), stops)
-    strokes = []   # (half-width, paint depth, [(point, normal, side, rgb)])
+    strokes = []   # (half-width, paint depth, [(point, normal, side, argb)])
     depth = 0
 
     def colour_fn(spec, op, m):
         if not spec.startswith("url(#"):
-            c = blend(hexrgb(spec), op, bg); return lambda x: c
+            c = with_alpha(hexrgb(spec), op); return lambda x: c
         x1, x2, stops = grads[spec[5:-1]]
         sx1, sx2 = apply(m, (x1, 0))[0], apply(m, (x2, 0))[0]
         def at(x):
@@ -206,8 +214,8 @@ def build(svg_path, palette, bg, px):
             for (o0, c0), (o1, c1) in zip(stops, stops[1:]):
                 if t <= o1:
                     u = 0 if o1 == o0 else (t - o0)/(o1 - o0)
-                    return blend(tuple(a + (b - a)*u for a, b in zip(c0, c1)), op, bg)
-            return blend(stops[-1][1], op, bg)
+                    return with_alpha(tuple(a + (b - a)*u for a, b in zip(c0, c1)), op)
+            return with_alpha(stops[-1][1], op)
         return at
 
     def polylines(pts_list, m):
@@ -260,7 +268,7 @@ def build(svg_path, palette, bg, px):
     walk(root, {"fill": "#000000"}, IDENT)
     return strokes, [float(v) for v in root.get("viewBox").split()]
 
-def emit(strokes, vb, name, bg, px):
+def emit(strokes, vb, name, px):
     N = name.upper(); frames = []
     lines = []
     stroke_lines = []
@@ -275,11 +283,10 @@ def emit(strokes, vb, name, bg, px):
               f"#define {N}_VIEW_X {vb[0]:.1f}f", f"#define {N}_VIEW_Y {vb[1]:.1f}f",
               f"#define {N}_VIEW_W {vb[2]:.1f}f", f"#define {N}_VIEW_H {vb[3]:.1f}f",
               f"#define {N}_MAX_PX_PER_UNIT {px:.4f}f",
-              f"#define {N}_BG 0x{(bg[0] << 16) | (bg[1] << 8) | bg[2]:06x}u",
               f"static const logo_frame_t {name}_frames[{len(frames)}] = {{"]
-    for c, n, side, rgb in frames:
+    for c, n, side, argb in frames:
         lines.append(f"  {{{c[0]:.3f}f, {c[1]:.3f}f, {n[0]:.4f}f, {n[1]:.4f}f, "
-                     f"0x{(rgb[0] << 16) | (rgb[1] << 8) | rgb[2]:06x}u, {side}}},")
+                     f"0x{(argb[0] << 24) | (argb[1] << 16) | (argb[2] << 8) | argb[3]:08x}u, {side}}},")
     lines.append("};")
     lines.append(f"static const logo_stroke_t {name}_strokes[{len(strokes)}] = {{")
     lines += stroke_lines
@@ -293,9 +300,11 @@ if __name__ == "__main__":
     ap.add_argument("--max-px-per-unit", type=float, required=True,
                     help="largest zoom the program draws at, in screen pixels per logo unit")
     a = ap.parse_args()
-    bg = hexrgb("#141a2e")   # the dark-mode palette, as the logo looks on a dark page
-    palette = {"ink": ("stroke", "#eef1f8"), "ink-fill": ("fill", "#eef1f8"), "word": ("stroke", "#ff8a4c")}
-    strokes, vb = build(a.svg, palette, bg, a.max_px_per_unit)
-    text, nf = emit(strokes, vb, a.name, bg, a.max_px_per_unit)
+    # The dark-mode palette, made for a dark background, rounded to colours
+    # RGB565 holds exactly: the solid strokes show no dither in 16-bit modes.
+    ink, word = exact565("#eef1f8"), exact565("#ff8a4c")
+    palette = {"ink": ("stroke", ink), "ink-fill": ("fill", ink), "word": ("stroke", word)}
+    strokes, vb = build(a.svg, palette, a.max_px_per_unit)
+    text, nf = emit(strokes, vb, a.name, a.max_px_per_unit)
     open(a.out, "w").write(text)
     print(f"{a.name}: {len(strokes)} strokes, {nf} frames")

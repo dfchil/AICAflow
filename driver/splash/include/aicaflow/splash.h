@@ -32,13 +32,18 @@
  * Texture uploads through the store queues wait for the end of each splash
  * frame.
  *
- * Colour depth: called before the program has started the PVR,
- * afx_splash_run starts it itself in 24-bit colour (a 32-bit framebuffer), so
- * its fades and edges are smooth, and shuts it down again, the program's
- * pixel mode set back, before it returns. The program then starts the PVR as
- * usual; a loader thread meanwhile reads files but loads no textures. Called
- * with the PVR running, it draws in the program's mode, as the per-frame
- * calls always do.
+ * The PVR: called before the program has started it, afx_splash_run starts
+ * it itself in the program's video mode and shuts it down again before it
+ * returns; the program then starts it as usual, and a loader thread
+ * meanwhile reads files but loads no textures. Called with the PVR running,
+ * it draws into it, as the per-frame calls always do. The splash never
+ * changes the colour depth.
+ *
+ * Colours: the default navy, black and the logo's solid colours are ones
+ * RGB565 holds exactly, so in 16-bit modes they stay flat with the PVR's
+ * dither on; only the fades, the fog and the one-pixel edges dither. A
+ * background with red or blue off a multiple of 8, or green off a multiple
+ * of 4, dithers in 16-bit.
  *
  * The splash sets the PVR's fog table and fog colour; a program that uses
  * table fog sets its own again afterwards.
@@ -56,7 +61,9 @@
  *   afx_splash_draw_translucent();                inside the open TR list
  *   afx_splash_end();                             once update returns false
  *
- * Clear the screen to afx_splash_background(). The splash centres itself on
+ * Clear the screen to afx_splash_background(), the options' .background.
+ * Start the options from AFX_SPLASH_DEFAULTS, whose background is the logo's
+ * navy; any dark colour suits the logo. The splash centres itself on
  * vid_mode's resolution, with or without FSAA, and draws at z from about 0.4
  * to 1.1. */
 #ifndef AICAFLOW_SPLASH_H
@@ -77,9 +84,19 @@ typedef struct {
      * splash's thread. A skip fades out as soon as it is true. */
     bool (*ready)(void *user);
     void *user; /* passed to ready */
+    /* The background, 0xRRGGBB: the screen, the fog and what the logo fades
+     * from. The logo is light, made for a dark background. Pick one RGB565
+     * holds exactly (see Colours above), such as black, to keep it flat in
+     * 16-bit modes. */
+    uint32_t background;
 } afx_splash_options_t;
 
-#define AFX_SPLASH_DEFAULTS {.sound = true, .skippable = true, .ready = NULL, .user = NULL}
+/* A deep navy close to the logo's dark-mode background (0x141a2e), moved to
+ * the nearest colour RGB565 holds exactly. */
+#define AFX_SPLASH_NAVY 0x181c30u
+
+#define AFX_SPLASH_DEFAULTS                                                                    \
+    {.sound = true, .skippable = true, .ready = NULL, .user = NULL, .background = AFX_SPLASH_NAVY}
 
 /* Runs the whole splash: a PVR scene per frame until it is over, then
  * afx_splash_end(). Returns AFX_OK, or the negative afx_result_t that kept
@@ -101,7 +118,8 @@ void afx_splash_draw_translucent(void);
 void afx_splash_skip(void);
 /* Stops the sound and frees what afx_splash_begin set up. */
 void afx_splash_end(void);
-/* The background colour, 0xRRGGBB. */
+/* The background colour, 0xRRGGBB: the options' background, from
+ * afx_splash_begin on. */
 uint32_t afx_splash_background(void);
 
 #ifdef __cplusplus
