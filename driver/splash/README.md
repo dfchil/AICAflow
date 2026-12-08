@@ -96,7 +96,7 @@ The splash also:
 
 - uses the PVR's table fog and sets the fog table and colour. A program that
   uses table fog itself sets them again afterwards;
-- draws at z from about 0.4 to 1.1, centred on `vid_mode`'s resolution;
+- draws at z from about 0.4 to 1.1, centred on `vid_mode`'s resolution, with or without FSAA;
 - leaves XMTRX as it found it.
 
 ## How it draws
