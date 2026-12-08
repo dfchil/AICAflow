@@ -1,5 +1,8 @@
-"""soundtest.py compare on made-up recordings: a host WAV of three tones, and a "console" one that
-starts later, at 48 kHz, 2 dB louder, with its last tone a semitone sharp."""
+"""soundtest.py compare on made-up recordings: a host WAV of decaying tones, a steady one and a
+short tone played twice 200 ms apart, and a "console" one that starts later, at 48 kHz, 2 dB
+louder, with one tone a semitone sharp. Each play must be found where it is, to the sample's
+millisecond: not at a later, decayed part (louder b), not cycles early (a steady tone) and not at
+the other play of the same sound."""
 from pathlib import Path
 import json
 import subprocess
@@ -27,23 +30,27 @@ def write(path, x, rate):
     w.close()
 
 
-def tone(freq, seconds, pan):
+def tone(freq, seconds, pan, decay=3.0):
     t = np.arange(int(seconds * RATE)) / RATE
-    x = 8000 * np.sin(2 * np.pi * freq * t) * np.exp(-3 * t)
+    x = 8000 * np.sin(2 * np.pi * freq * t) * np.exp(-decay * t)
     return np.stack([x * (1 - pan), x * pan], axis=1)
 
 
 with TemporaryDirectory() as tmp:
     tmp = Path(tmp)
-    plays = [("low", 220, 0.5, 0.5), ("mid", 440, 2.0, 0.3), ("high", 880, 3.5, 0.7)]
-    a = np.zeros((5 * RATE, 2))
-    b = np.zeros((5 * RATE, 2))
+    # label, frequency, start, length, pan, decay
+    plays = [("low", 220, 0.5, 1.0, 0.5, 3), ("mid", 440, 2.0, 1.0, 0.3, 3), ("high", 880, 3.5, 1.0, 0.7, 3),
+             ("steady", 220, 5.0, 2.0, 0.5, 0), ("first", 880, 8.0, 0.15, 0.5, 0),
+             ("again", 880, 8.2, 0.15, 0.5, 0)]
+    a = np.zeros((9 * RATE, 2))
+    b = np.zeros((9 * RATE, 2))
     slots = []
-    for label, freq, at, pan in plays:
+    for label, freq, at, seconds, pan, decay in plays:
         s = int(at * RATE)
-        x = tone(freq, 1.0, pan)
+        x = tone(freq, seconds, pan, decay)
         a[s:s + len(x)] += x
-        b[s:s + len(x)] += tone(freq * (2 ** (1 / 12) if label == "high" else 1), 1.0, pan) * 10 ** (2 / 20)
+        b[s:s + len(x)] += tone(freq * (2 ** (1 / 12) if label == "high" else 1), seconds, pan,
+                                decay) * 10 ** (2 / 20)
         slots.append({"label": label, "flow": label, "start": s, "end": s + len(x), "ended_by": "end"})
     b = np.concatenate([np.zeros((int(1.25 * RATE), 2)), b])
     write(tmp / "host.wav", a, RATE)
@@ -54,11 +61,11 @@ with TemporaryDirectory() as tmp:
                           "--json", str(tmp / "rows.json")], capture_output=True, text=True, check=True)
     assert "b starts 1.25" in out.stdout, out.stdout
     rows = {r["label"]: r for r in json.loads((tmp / "rows.json").read_text())}
-    for label in ("low", "mid"):
+    for label in ("low", "mid", "steady", "first", "again"):
         r = rows[label]
+        assert abs(r["at_b"] - r["at"] - 1.25) < 0.001, r
         assert r["corr"] > 0.99 and abs(r["level_db"] - 2) < 0.1, r
         assert r["spec_db"] < 0.5 and abs(r["balance_db"]) < 0.1, r
-        assert abs(r["at_b"] - r["at"] - 1.25) < 0.001, r
     # The sharp one ranks worst.
     assert rows["high"]["score"] > max(rows["low"]["score"], rows["mid"]["score"]) + 2, rows
 print("test_soundtest: ok")

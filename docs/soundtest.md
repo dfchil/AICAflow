@@ -29,7 +29,12 @@ script's folder on the host and to `/pc` on the console.
 `#` starts a comment line. Each `play` is one entry in the comparison. It ends
 where the flow ends or is stopped, or at the end of the test. A looping sound
 needs a `stop`, and gains low enough not to clip keep clipping out of the
-comparison.
+comparison. Both sides stop the sound at `end`, so put it at least half a
+second after the last sound, for its tail and echo.
+
+A `play` with a gain sends the gain right after the activation, as a game
+does. On the console the firmware may take the activation one pass before the
+gain, so the sound's onset can start at full gain; the host never does.
 
 ```text
 bank core core.afb
@@ -62,8 +67,10 @@ tools/soundtest/soundtest.py compare DIR/host.json DIR/host.wav DIR/hw/soundtest
 The comparison needs Python with numpy and scipy. It finds where the console
 recording starts, then each play near where the previous one was, since the
 console's clock and the capture's drift apart by a few samples a second. It
-resamples a 48 kHz capture. `--extract DIR` writes the worst plays as WAV
-pairs, the host's first, to listen to.
+resamples a 48 kHz capture. The host's ends are read from the AICA after every
+millisecond rendered, so the same script gives the same `host.json`.
+`--extract DIR` writes the worst plays as WAV pairs, the host's first, to
+listen to.
 
 The tool is generalised from sm64-dc's `tools/aica/sfx_test`, which plays a
 game's own sound calls through its sound layer the same way.

@@ -46,9 +46,9 @@ def envelope_db(x, hop=441):
     return 20 * np.log10(np.maximum(e / 32768.0, 10 ** -4.5))
 
 
-def best_lag(a, b, lo, hi):
-    """The lag in [lo, hi] at which b[lag:] best matches a (least squared difference), and the
-    normalised correlation there."""
+def best_lag(a, b, lo, hi, guess):
+    """The lag in [lo, hi] at which b[lag:] matches a, near guess, and the normalised correlation
+    there."""
     import numpy as np
     from scipy.signal import fftconvolve
     if hi < lo:
@@ -61,11 +61,28 @@ def best_lag(a, b, lo, hi):
     c = fftconvolve(seg, a[::-1], mode='valid')
     energy = np.convolve(seg ** 2, np.ones(len(a)), mode='valid')
     corr = c / np.sqrt(np.dot(a, a) * np.maximum(energy, 1e-9))
-    # The earliest place that matches about as well as the best, then its own peak. Not the least
-    # squared difference: when b is louder, that prefers a later, decayed part of the sound whose
-    # level matches a's. Not simply the best correlation either, which can be the sound's echo.
-    k = int(np.argmax(corr >= corr.max() - 0.005))
-    k += int(np.argmax(corr[k:k + RATE // 500]))   # within 2 ms
+    # Not the least squared difference: when b is louder, that prefers a later, decayed part of
+    # the sound whose level matches a's. Not simply the best correlation either, which can be the
+    # sound's echo or an earlier play of the same sound. The correlation's peaks that come close to
+    # the best are candidates; start at the one nearest the guess, then climb along neighbouring
+    # peaks under 25 ms apart while the correlation rises: a steady tone's cycles rise towards the
+    # true lag, while a separate play of the sound sits behind a dip. (sm64-dc's review.)
+    peak = np.r_[False, (corr[1:-1] >= corr[:-2]) & (corr[1:-1] >= corr[2:]), False]
+    cand = np.flatnonzero(peak & (corr >= corr.max() - 0.005))
+    if len(cand) == 0:
+        k = int(np.argmax(corr))
+        return lo + k, float(corr[k])
+    i = int(np.argmin(np.abs(cand - (guess - lo))))
+    near = RATE * 25 // 1000
+    while True:
+        best = i
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(cand) and abs(int(cand[j]) - int(cand[i])) < near and corr[cand[j]] > corr[cand[best]]:
+                best = j
+        if best == i:
+            break
+        i = best
+    k = int(cand[i])
     return lo + k, float(corr[k])
 
 
@@ -127,7 +144,7 @@ def compare(args):
         # Matched on the play alone, up to two 10 ms steps past its end: with its whole tail, a
         # shift would reach the next sound.
         ref = am[s0:min(s['end'] + 882, len(am))]
-        fine, corr = best_lag(ref, bm, s0 + offset - window, s0 + offset + window)
+        fine, corr = best_lag(ref, bm, s0 + offset - window, s0 + offset + window, s0 + offset)
         offset = fine - s0
         rb = b[fine:fine + len(ra)]
         if len(rb) < len(ra):
