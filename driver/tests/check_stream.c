@@ -66,7 +66,10 @@ static int play(uint32_t format, uint32_t channels, uint32_t rate) {
                 }
                 data[0] = packed;
             }
-            if (afx_stream_write(stream, data, CHUNK) != CHUNK) ++failures;
+            if (afx_stream_write(stream, data, CHUNK) != CHUNK) {
+                printf("AFX_STREAM FAIL write at frame %lu\n", (unsigned long)frame);
+                ++failures;
+            }
             frame += CHUNK;
         }
         (void)afx_stream_poll(stream);
@@ -83,8 +86,12 @@ static int play(uint32_t format, uint32_t channels, uint32_t rate) {
         if (format == AFX_STREAM_PCM16 && now >= upload) {
             afx_bank_t bank = {0};
             result = afx_bank_load_memory(&bank, bank_file, sizeof(bank_file));
-            if (result || afx_bank_release(&bank)) ++failures;
-            else ++uploads;
+            if (result || (result = afx_bank_release(&bank))) {
+                printf("AFX_STREAM FAIL upload=%d\n", result);
+                ++failures;
+            } else {
+                ++uploads;
+            }
             upload = now + 250u;
         }
         if (now >= report) {
@@ -97,10 +104,21 @@ static int play(uint32_t format, uint32_t channels, uint32_t rate) {
     }
     /* Eight seconds by the SH-4's clock are rate * 8 frames by the AICA's. */
     uint64_t played = afx_stream_played(stream);
-    if (played < rate * (SECONDS * 1000u - 100u) / 1000u || played > rate * (SECONDS * 1000u + 100u) / 1000u)
+    printf("AFX_STREAM end played=%lu expected=%lu underruns=%lu uploads=%lu\n", (unsigned long)played,
+           (unsigned long)(rate * SECONDS), (unsigned long)afx_stream_underruns(stream), (unsigned long)uploads);
+    if (played < rate * (SECONDS * 1000u - 100u) / 1000u || played > rate * (SECONDS * 1000u + 100u) / 1000u) {
+        printf("AFX_STREAM FAIL played %lu, not within 100 ms of %lu\n", (unsigned long)played,
+               (unsigned long)(rate * SECONDS));
         ++failures;
-    if (afx_stream_underruns(stream)) ++failures;
-    if (afx_stream_close(stream)) ++failures;
+    }
+    if (afx_stream_underruns(stream)) {
+        printf("AFX_STREAM FAIL underruns\n");
+        ++failures;
+    }
+    if ((result = afx_stream_close(stream))) {
+        printf("AFX_STREAM FAIL close=%d\n", result);
+        ++failures;
+    }
     return failures;
 }
 
