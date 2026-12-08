@@ -32,6 +32,14 @@
  * Texture uploads through the store queues wait for the end of each splash
  * frame.
  *
+ * Colour depth: called before the program has started the PVR,
+ * afx_splash_run starts it itself in 24-bit colour (a 32-bit framebuffer), so
+ * its fades and edges are smooth, and shuts it down again, the program's
+ * pixel mode set back, before it returns. The program then starts the PVR as
+ * usual; a loader thread meanwhile reads files but loads no textures. Called
+ * with the PVR running, it draws in the program's mode, as the per-frame
+ * calls always do.
+ *
  * The splash sets the PVR's fog table and fog colour; a program that uses
  * table fog sets its own again afterwards.
  *
