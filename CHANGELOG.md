@@ -21,6 +21,10 @@ the commit history.
   longer uses enDjinn, and the sh4zam submodule is gone. Checked on hardware:
   the same picture and sound as before, a skip fading out in 0.5 s, and the
   logo held until a loader thread was ready at 9 s.
+  Called before the program starts the PVR, `afx_splash_run()` starts its own
+  in 24-bit colour (a 32-bit framebuffer) and shuts it down again, the
+  program's pixel mode set back, so its background, fades and edges are free
+  of 16-bit dither; with the PVR running it draws in the program's mode.
 - `<aicaflow/pan.h>`: `afx_pan_steps()` turns a pan position into signed
   DIPAN steps by the equal-power law that libultra and most mixers use,
   without floating point; `afx_dipan_add()` moves a DIPAN value by steps. A

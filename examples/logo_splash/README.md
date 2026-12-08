@@ -5,8 +5,9 @@
 The AICAflow splash screen on its own, from the
 [splash library](../../driver/splash/README.md). This is a plain KOS program:
 
-1. It starts the PVR and AICAflow.
-2. It calls `afx_splash_run`.
+1. It starts AICAflow.
+2. It calls `afx_splash_run`. No PVR is running yet, so the splash starts its
+   own in 24-bit colour.
 3. It shuts AICAflow down and returns from `main`.
 
 The logo turns in out of the fog while a pulse rings the AICA's DSP into a

@@ -370,11 +370,54 @@ static bool skip_pressed(uint32_t *held) {
   return pressed;
 }
 
+/* The splash's own PVR, in 24-bit colour: what it draws needs only the
+ * opaque and translucent lists, and its edges carry their own anti-aliasing. */
+static const pvr_init_params_t own_pvr_params = {
+    .opb_sizes = {PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_0},
+    .vertex_buf_size = 512 * 1024,
+    .opb_overflow_count = 3,
+};
+
+typedef struct {
+  bool own;       /* the splash started the PVR in its own mode */
+  int display;    /* vid_set_mode's mode, to set back */
+  vid_pixel_mode_t pm;
+} saved_video_t;
+
+/* Starts the PVR in 24-bit colour if the program has not started it. A
+ * display mode vid_set_mode cannot name again is left alone. */
+static saved_video_t own_pvr(void) {
+  saved_video_t saved = {0};
+  pvr_stats_t stats;
+  const int generic = vid_mode->generic;
+  if (pvr_get_stats(&stats) == 0 || generic < DM_GENERIC_FIRST || generic > DM_GENERIC_LAST) {
+    return saved;
+  }
+  saved.own = true;
+  saved.display = generic | (vid_mode->fb_count > 1 ? DM_MULTIBUFFER : 0);
+  saved.pm = vid_mode->pm;
+  vid_set_mode(saved.display, PM_RGB0888);
+  vid_clear((AICAFLOW_BG >> 16) & 0xffu, (AICAFLOW_BG >> 8) & 0xffu, AICAFLOW_BG & 0xffu);
+  pvr_init(&own_pvr_params);
+  return saved;
+}
+
+/* Shuts the splash's PVR down and sets the program's pixel mode back. */
+static void give_back_pvr(const saved_video_t *saved) {
+  if (!saved->own) {
+    return;
+  }
+  pvr_shutdown();
+  vid_set_mode(saved->display, saved->pm);
+  vid_clear((AICAFLOW_BG >> 16) & 0xffu, (AICAFLOW_BG >> 8) & 0xffu, AICAFLOW_BG & 0xffu);
+}
+
 int afx_splash_run(const afx_splash_options_t *options) {
   const afx_splash_options_t defaults = AFX_SPLASH_DEFAULTS;
   if (!options) {
     options = &defaults;
   }
+  const saved_video_t saved = own_pvr();
   const int result = afx_splash_begin(options);
   pvr_set_bg_color((float)((AICAFLOW_BG >> 16) & 0xffu) / 255.0f, (float)((AICAFLOW_BG >> 8) & 0xffu) / 255.0f,
                    (float)(AICAFLOW_BG & 0xffu) / 255.0f);
@@ -400,5 +443,6 @@ int afx_splash_run(const afx_splash_options_t *options) {
     last = now;
   }
   afx_splash_end();
+  give_back_pvr(&saved);
   return result;
 }
