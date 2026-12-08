@@ -60,6 +60,7 @@ typedef struct {
   int32_t fade_q; /* 0 = all background colour, 256 = full colour */
   float cx, cy;   /* the screen's centre in pixels */
   float width_px; /* the logo's width at zoom 1 */
+  float xscale;   /* 2 with FSAA, which renders twice as wide, else 1 */
   pvr_poly_hdr_t core_hdr, feather_hdr;
 } splash_state_t;
 
@@ -83,21 +84,23 @@ static inline uint32_t faded(uint32_t rgb) {
 
 static inline float px_per_unit(void) { return s.view.zoom * (s.width_px / AICAFLOW_VIEW_W); }
 
-/* XMTRX = screen centre * rotation * zoom * (-focus): logo units to screen
- * pixels, x' = a x + b y + tx and y' = c x + d y + ty. XMTRX holds a matrix
- * by columns. What XMTRX held goes to saved. */
+/* XMTRX = FSAA stretch * screen centre * rotation * zoom * (-focus): logo
+ * units to render pixels, x' = a x + b y + tx and y' = c x + d y + ty. With
+ * FSAA the PVR renders twice as wide and scales x down, so x is doubled after
+ * the rest; the offsets, worked out in screen pixels, come out right with it.
+ * XMTRX holds a matrix by columns. What XMTRX held goes to saved. */
 static void load_view(matrix_t *saved) {
   alignas(32) matrix_t m = {{0}};
   float sn, cs;
   const float k = px_per_unit();
   fsincosr(s.view.angle, &sn, &cs);
   const float a = k * cs, b = -k * sn, c = k * sn, d = k * cs;
-  m[0][0] = a;
+  m[0][0] = a * s.xscale;
   m[0][1] = c;
-  m[1][0] = b;
+  m[1][0] = b * s.xscale;
   m[1][1] = d;
   m[2][2] = 1.0f;
-  m[3][0] = s.cx - a * s.view.fx - b * s.view.fy;
+  m[3][0] = (s.cx - a * s.view.fx - b * s.view.fy) * s.xscale;
   m[3][1] = s.cy - c * s.view.fx - d * s.view.fy;
   m[3][3] = 1.0f;
   mat_store(saved);
@@ -197,7 +200,7 @@ static void sound_follow(void) {
     float x, y, w = 0.0f;
     splash_lane_point(lane, SPLASH_AUDIO_TONE_LANES, &x, &y);
     mat_trans_single3_nodiv(x, y, w);
-    screen_x[lane] = (x - s.cx) / s.cx;
+    screen_x[lane] = x / (s.cx * s.xscale) - 1.0f;
   }
   mat_load(&saved);
   splash_audio_follow(screen_x, splash_fog(s.view.zoom));
@@ -232,6 +235,10 @@ static void compile_header(pvr_poly_hdr_t *hdr, pvr_list_t list) {
 
 uint32_t afx_splash_background(void) { return AICAFLOW_BG; }
 
+/* The PVR's own FSAA bit, the one that makes it scale x down: read from the
+ * hardware, so the splash draws as the PVR scales whatever set it. */
+static float fsaa_xscale(void) { return PVR_GET(PVR_SCALER_CFG) & PVR_SCALER_CFG_FSAA ? 2.0f : 1.0f; }
+
 int afx_splash_begin(const afx_splash_options_t *options) {
   const afx_splash_options_t defaults = AFX_SPLASH_DEFAULTS;
   if (!options) {
@@ -251,6 +258,7 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   s.cx = (float)vid_mode->width * 0.5f;
   s.cy = (float)vid_mode->height * 0.5f;
   s.width_px = (float)vid_mode->width * SPLASH_WIDTH_FRACTION;
+  s.xscale = fsaa_xscale();
   fog_setup();
   compile_header(&s.core_hdr, PVR_LIST_OP_POLY);
   compile_header(&s.feather_hdr, PVR_LIST_TR_POLY);
@@ -307,6 +315,7 @@ bool afx_splash_update(float seconds) {
     fade_out_now();
   }
   const float t = s.t;
+  s.xscale = fsaa_xscale(); /* a program may switch FSAA between frames */
   s.view = splash_view_at(fminf(t, SPLASH_SECONDS));
   s.fade_q = t >= s.picture_end ? 0 : (int32_t)(splash_fade(t, s.fade_out_start, s.fade_out_end) * 256.0f + 0.5f);
   if (s.sound) {

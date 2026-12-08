@@ -49,7 +49,8 @@
  *   afx_splash_end();                             once update returns false
  *
  * Clear the screen to afx_splash_background(). The splash centres itself on
- * vid_mode's resolution and draws at z from about 0.4 to 1.1. */
+ * vid_mode's resolution, with or without FSAA, and draws at z from about 0.4
+ * to 1.1. */
 #ifndef AICAFLOW_SPLASH_H
 #define AICAFLOW_SPLASH_H
 
