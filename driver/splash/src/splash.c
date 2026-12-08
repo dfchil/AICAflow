@@ -1,10 +1,9 @@
 /* The AICAflow splash: the logo SVG drawn as anti-aliased triangle strips.
  * It turns into place out of the fog, drifts slightly closer, and fades out;
  * the timeline is in splash_timeline.h. AICAflow plays the sound
- * (splash_audio.c): a flow made by tools/splash_sound.c starts with the first
- * update and runs on the ARM7 by itself, through a DSP program. When the
- * assets follow the picture, each update also places the sound's lanes where
- * the view puts them on screen.
+ * (splash_audio.c): a fanfare made by tools/splash_sound.c starts with the
+ * first update and runs on the ARM7 by itself, through a DSP program, its
+ * chord landing as the logo does.
  *
  * tools/svg2strips.py turns the SVG into centre-line frames. Each frame, every
  * stroke becomes an opaque core strip (OP list) and a one-pixel alpha feather
@@ -38,7 +37,7 @@
 /* After the picture, the sound rings out for SOUND_TAIL once its flow has
  * ended, but for no longer than SOUND_TAIL_MAX past the picture. */
 #define SOUND_TAIL 1.2f
-#define SOUND_TAIL_MAX 4.2f
+#define SOUND_TAIL_MAX 2.0f
 /* A skip fades out over this long. */
 #define SKIP_SECONDS 0.5f
 
@@ -196,22 +195,6 @@ void afx_splash_draw_translucent(void) {
   mat_load(&saved);
 }
 
-/* Where each of the sound's lanes is on screen, through the same matrix that
- * draws the logo. */
-static void sound_follow(void) {
-  float screen_x[SPLASH_AUDIO_LANES];
-  alignas(32) matrix_t saved;
-  load_view(&saved);
-  for (int lane = 0; lane < SPLASH_AUDIO_LANES; lane++) {
-    float x, y, w = 0.0f;
-    splash_lane_point(lane, SPLASH_AUDIO_TONE_LANES, &x, &y);
-    mat_trans_single3_nodiv(x, y, w);
-    screen_x[lane] = x / (s.cx * s.xscale) - 1.0f;
-  }
-  mat_load(&saved);
-  splash_audio_follow(screen_x, splash_fog(s.view.zoom));
-}
-
 /* The PVR looks fog up by 16 * log2(density * z), z being the 1/w a vertex
  * carries, clamped to at least entry 0: 16 entries an octave, linear within
  * each. With FOG_DENSITY 4 the splash's z of 0.45 to 1.04 lands on entries 14
@@ -328,8 +311,6 @@ bool afx_splash_update(float seconds) {
     if (s.skipped) {
       const float left = splash_clamp((s.fade_out_end - t) / SKIP_SECONDS, 0.0f, 1.0f);
       splash_audio_gain((uint8_t)lroundf(255.0f * left * left));
-    } else {
-      sound_follow();
     }
     if (s.flow_ended < 0.0f && splash_audio_ended()) {
       s.flow_ended = s.clock;

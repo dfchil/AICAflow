@@ -10,8 +10,8 @@ The AICAflow splash screen on its own, from the
    own in KOS's default video mode and shuts it down again after.
 3. It shuts AICAflow down and returns from `main`.
 
-The logo turns in out of the fog while a pulse rings the AICA's DSP into a
-chord. START or A skips it.
+The logo turns in out of the fog to a short fanfare, A–C–A, that lands on a
+chord the AICA's DSP rings. START or A skips it.
 
 ```sh
 source /opt/toolchains/dc/kos/environ.sh

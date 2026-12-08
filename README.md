@@ -71,8 +71,8 @@ inputs on its first build; see its README to supply a different SoundFont.
 ## Splash screen
 
 [`driver/splash`](driver/splash/README.md) builds `libaicaflow_splash.a`: the
-AICAflow logo turning in out of the fog, with a pulse the DSP rings into a
-chord. Any KOS program that uses AICAflow can play it with one call,
+AICAflow logo turning in out of the fog to a short fanfare that spells the
+name, A–C–A, and lands on a chord the DSP rings. Any KOS program that uses AICAflow can play it with one call,
 `afx_splash_run()`, or drive it from its own frame loop. It needs only KOS and
 AICAflow.
 

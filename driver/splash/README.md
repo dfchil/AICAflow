@@ -6,10 +6,10 @@
 AICAflow:
 
 - **Picture:** the logo turns in out of the fog as anti-aliased vector strips.
-- **Sound:** a pulse, struck in an accelerating train, rings the AICA's DSP
-  into a chord.
+- **Sound:** a short fanfare that spells the name in notes, A–C–A, and lands
+  on a chord that rings through the DSP's resonators.
 
-It runs about 7.7 s with the sound's tail, or until 0.5 s after START or A.
+It runs about 5.5 s with the sound's tail, or until 0.5 s after START or A.
 It can also stay up while the program loads behind it.
 It needs only KOS and AICAflow: no enDjinn, textures or files.
 
@@ -98,7 +98,7 @@ thd_join(loader, NULL);
 /* now upload the banks and flows the thread read, and install the DSP scene */
 ```
 
-- **Waiting:** once the logo has landed and is about to fade out (5.4 s),
+- **Waiting:** once the logo has landed and is about to fade out (3.6 s),
   the splash asks `ready` every frame. It holds the logo there until `ready`
   returns true, then fades out. A program that is ready sooner sees the
   normal splash.
@@ -154,31 +154,42 @@ to 33.
 
 ## The sound
 
-`tools/splash_sound.c` writes the bank and flow with AICAforge's event
+The sound is a short fanfare that spells the name. A and C, the name's note
+letters, are the third and fifth of F major, the chord the logo lands on.
+`tools/splash_sound.c` writes it as a bank and flow with AICAforge's event
 compiler, `afx_c_compile_events`, as `afx_demo_assets` does.
 
-- **Bank:** a looped single-cycle soft sawtooth and a 64-frame sinc pulse
-  (672 bytes).
-- **Pulse:** the sinc pulse, cut off at 2.5 kHz, struck 18 times from 0.3 s
-  with gaps shrinking by 15% each time. The series converges on the landing
-  at 3.6 s, where it strikes once more at full strength. Early strikes are
-  quieter and an octave down. Each one sends to MIXS1.
-- **Bloom** (the other sounds below): 32 voices start on one note near middle
-  C and glide out into a wide F major add-9 chord across five octaves, through
-  a large room.
-- **Lanes:** every flow carries a lane map. Each chord tone's pair of voices
-  is one lane, and the pulse is lane 16.
+| Time | What plays |
+| --- | --- |
+| 0–1.2 s | **The bloom:** 16 voices start in unison on middle C and glide out into the chord, spreading across the stereo field and swelling as their filters open. Under them a pulse train speeds up, its gaps shrinking by 18% each time. |
+| 1.2 s | The train's last strike rings the DSP's resonators softly. |
+| 1.2–1.7 s | **The motif:** A–C–A in brass, each note panned towards its letter. A note is a detuned pair and the octave below; it scoops up into pitch over 24 ms while its filter opens. |
+| 1.7–2.0 s | **"flow":** an arpeggio up the chord, left to right, then a breath. |
+| 2.0 s | **The landing**, with the logo: the chord with a ninth in 22 brass voices, and a boom falling an octave and a fifth into F0. Both are sent softly into the resonators. |
+| 2.0–3.9 s | The chord darkens and rings out while the logo holds and fades. |
 
-The DSP program for the pulse is `resonator_room` in `src/splash_audio.c`:
+All of it is NOTE, PATCH and KEYOFF events on raw AICA register words: pitch
+glides, filter envelopes, pan, levels and DSP sends, played by the ARM7 from
+the flow by itself. It uses 57 channels; the SH4 starts it and, on a skip,
+fades it out.
+
+- **Bank:** a looped single-cycle soft sawtooth and a 64-frame sinc pulse
+  (672 bytes). The bloom and the brass are the sawtooth, through different
+  filter envelopes.
+- **Flow:** 2412 events, 21 KB.
+
+The DSP program is `resonator_room` in `src/splash_audio.c`:
 
 - the small room on MIXS0, steps 0–71;
 - three damped feedback combs on MIXS1, one per chord tone: F2, C3 and A3.
   Each comb's delay is one period of its tone, and a one-pole low-pass in the
-  loop darkens the ring. Each loop gain is set for about 7 s of ring;
+  loop darkens the ring. Each loop gain is set for about 2.5 s of ring;
 - the comb outputs, which feed the room's input and go to both outputs, C3
   to the left and A3 to the right.
 
-Almost everything heard is made by the DSP from one 128-byte pulse.
+The landing's brass goes to MIXS1 at IMXL 6, about −27 dB. Its notes are the
+combs' tunings, so even that soft send makes them ring with the chord, like
+sympathetic strings.
 
 Note: MASA, the field that picks a MADRS address, is five bits. The combs use
 MADRS 12–17, past the room's 0–11.
@@ -188,42 +199,20 @@ MADRS 12–17, past the room's 0–11.
 The library builds from files committed in `generated/`:
 
 - `aicaflow_logo.h`, the strips;
-- `splash_assets.c` and `.h`, the bank and flow as C arrays, with
-  `SPLASH_SOUND_FOLLOW` and `SPLASH_SOUND_PULSE` saying which sound they are.
+- `splash_assets.c` and `.h`, the bank and flow as C arrays.
 
 `make assets` makes them again. It needs `python3`, a host C compiler
 (`HOST_CC`, default `cc`) and the AICAforge sources (`make dependencies` in
-the repository root). Its options pick the sound:
-
-```sh
-make -C driver/splash assets SPLASH_SOUND=bloom SPLASH_FOLLOW=1
-```
-
-| `SPLASH_SOUND` | What plays |
-| --- | --- |
-| `pulse` (default) | The pulse train rung by the resonators. |
-| `bloom` | The bloom through a large room. |
-| `bloom_pulse` | Both: the bloom grows out of the ringing pulses. |
-
-With `SPLASH_FOLLOW=1` the picture steers the sound each frame through lane
-modifiers, one `afx_instance_lanes_set` per modifier, sent only when it
-changes. Each lane has a point in the logo: the chord's tones along its
-middle, bass at the centre and higher tones further out on alternating sides,
-and the pulse in the chip. The view transform that draws the logo also places
-these points on screen:
-
-- **Pan** follows each point across the screen: mono while the logo stands
-  on end, opening up as it turns flat.
-- **Level and reverb send** follow the fog. Far away the sound is up to
-  12 dB quieter and has up to 12 dB more reverb.
+the repository root).
 
 `LOGO_MAX_PX_PER_UNIT` in the Makefile sets how finely curves are flattened.
 It must cover `SPLASH_MAX_ZOOM` in `src/splash_timeline.h`.
 
-To hear the generated flow on its own, through the host renderer:
+To hear the generated flow on its own through the host renderer, with a
+plain room instead of the resonators:
 
 ```sh
 make -C driver/host afx_render
-driver/host/afx_render -s 7 --room 22936,11464,320 \
+driver/host/afx_render -s 5 --room 22936,11464,320 \
     driver/splash/build/host/splash.afb driver/splash/build/host/splash.afx splash.wav
 ```

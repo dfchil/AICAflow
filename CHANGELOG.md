@@ -185,6 +185,16 @@ the commit history.
 
 ### Changed
 
+- The splash is shorter and its sound is a fanfare. The logo lands at 2.0 s
+  instead of 3.6 s and holds until 3.6 s; with the sound's tail the splash
+  runs about 5.5 s instead of 7.7 s. The fanfare spells the name: a bloom of
+  16 voices from unison into F major over a speeding pulse train, A–C–A in
+  brass, an arpeggio for "flow", and the chord with a falling boom as the
+  logo lands. The landing's brass is sent softly into the DSP's resonators,
+  tuned to the chord, so they ring with it. The old sounds (`pulse`, `bloom`,
+  `bloom_pulse`) and the picture-following lane mode, timed to the old
+  timeline, are gone, and with them `make assets`' `SPLASH_SOUND` and
+  `SPLASH_FOLLOW`.
 - The host backend's mix leaves the chip 1 dB below unity, before the int16
   clamp. At unity, SM64's sound test clipped in 14 sounds that are clean on
   the console at the same level.

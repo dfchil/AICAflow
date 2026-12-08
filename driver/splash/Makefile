@@ -32,12 +32,8 @@ build/splash_assets.o: generated/splash_assets.c generated/splash_assets.h
 clean:
 	rm -rf build $(LIB)
 
-# The generated files. Which sound, see tools/splash_sound.c: pulse (a pulse
-# train rung through DSP resonators), bloom (32 voices gliding into a chord)
-# or bloom_pulse (both). SPLASH_FOLLOW=1 has the splash steer it from the
-# picture through lane modifiers.
-SPLASH_SOUND ?= pulse
-SPLASH_FOLLOW ?= 0
+# The generated files: the logo's strips and the sound, a fanfare written by
+# tools/splash_sound.c.
 # The closest zoom the splash draws, in screen pixels per logo unit at 640
 # wide; the converter flattens curves finely enough for it. It must cover
 # SPLASH_MAX_ZOOM in src/splash_timeline.h.
@@ -52,17 +48,13 @@ SPLASH_SOUND_SRCS := tools/splash_sound.c $(AICAFORGE_DIR)/src/afx_compile_c.c $
 assets:
 	@test -f $(AICAFORGE_DIR)/src/afx_compile_c.c || \
 		{ echo "Missing AICAforge. Run make dependencies in the repository root first." >&2; exit 1; }
-	@case "$(SPLASH_SOUND)" in bloom|pulse|bloom_pulse) ;; \
-		*) echo "SPLASH_SOUND must be bloom, pulse or bloom_pulse" >&2; exit 1;; esac
-	@case "$(SPLASH_FOLLOW)" in 0|1) ;; *) echo "SPLASH_FOLLOW must be 0 or 1" >&2; exit 1;; esac
 	@mkdir -p $(HOST_BUILD) generated
 	python3 tools/svg2strips.py $(LOGO_SVG) generated/aicaflow_logo.h aicaflow \
 		--max-px-per-unit $(LOGO_MAX_PX_PER_UNIT)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I$(AICAFORGE_FORMAT)/include -I$(AICAFORGE_DIR)/src \
 		$(SPLASH_SOUND_SRCS) -lm -o $(HOST_BUILD)/splash_sound
-	$(HOST_BUILD)/splash_sound $(SPLASH_SOUND) $(if $(filter 1,$(SPLASH_FOLLOW)),follow,fixed) \
-		$(HOST_BUILD)/splash.afb $(HOST_BUILD)/splash.afx
-	python3 tools/embed_assets.py $(SPLASH_SOUND) $(SPLASH_FOLLOW) $(HOST_BUILD)/splash.afb \
-		$(HOST_BUILD)/splash.afx generated/splash_assets.c generated/splash_assets.h
+	$(HOST_BUILD)/splash_sound $(HOST_BUILD)/splash.afb $(HOST_BUILD)/splash.afx
+	python3 tools/embed_assets.py $(HOST_BUILD)/splash.afb $(HOST_BUILD)/splash.afx \
+		generated/splash_assets.c generated/splash_assets.h
 
 .PHONY: all clean assets
