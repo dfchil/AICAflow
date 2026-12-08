@@ -7,7 +7,7 @@ The AICAflow splash screen on its own, from the
 
 1. It starts AICAflow.
 2. It calls `afx_splash_run`. No PVR is running yet, so the splash starts its
-   own in 24-bit colour.
+   own in KOS's default video mode and shuts it down again after.
 3. It shuts AICAflow down and returns from `main`.
 
 The logo turns in out of the fog while a pulse rings the AICA's DSP into a

@@ -38,12 +38,22 @@ afx_splash_run(&options);
 `afx_splash_run` owns the screen until the splash is over. It draws a PVR
 scene a frame, and START or A on any controller skips it (`.skippable`).
 
+`.background` is the background colour, 0xRRGGBB: the screen, the fog and
+the colour the logo fades in from and out to. `AFX_SPLASH_DEFAULTS` sets a
+deep navy, `AFX_SPLASH_NAVY` (0x181c30). The logo is light, so any dark
+colour suits it; a program that starts on black can set `.background = 0`.
+
+The splash draws in whatever colour depth the program uses and never changes
+it. In 16-bit modes the PVR dithers, but a colour RGB565 holds exactly (red
+and blue multiples of 8, green a multiple of 4) stays flat. The navy, black
+and the logo's solid white and orange are such colours, so only the fades,
+the fog, the gradient and the one-pixel edges dither. Another background
+dithers in 16-bit.
+
 Called before the program starts the PVR, `afx_splash_run` starts it itself
-in 24-bit colour (a 32-bit framebuffer), so the fades, the background and the
-edges are smooth instead of dithered. It shuts the PVR down again and sets
-the program's pixel mode back before it returns; the program then calls
-`pvr_init` as usual. Called with the PVR running, it draws in the program's
-own mode, as the per-frame calls always do.
+in the program's video mode and shuts it down again before it returns; the
+program then calls `pvr_init` as usual. Called with the PVR running, it draws
+into it, as the per-frame calls always do.
 
 A program with a frame loop of its own drives the splash itself:
 
@@ -56,7 +66,7 @@ A program with a frame loop of its own drives the splash itself:
 | `afx_splash_skip()` | To fade out now. |
 | `afx_splash_end()` | Once update has returned false. |
 
-Clear the screen to `afx_splash_background()`.
+Clear the screen to `afx_splash_background()`, the options' background.
 
 Before the splash:
 
@@ -92,8 +102,8 @@ thd_join(loader, NULL);
   normal splash.
 - **Skipping:** a skip fades out as soon as `ready` is true.
 - **Textures:** only if the program started its PVR before the splash. With
-  the splash's own 24-bit PVR the thread reads files into memory and the
-  program uploads its textures after its own `pvr_init`.
+  the splash's own PVR the thread reads files into memory and the program
+  uploads its textures after its own `pvr_init`.
 - **What the thread may load:** files and textures, but nothing from
   AICAflow until the splash is over: no banks, flows, scenes or DSP programs.
   The thread can read them into memory and the program uploads them after.
@@ -114,8 +124,10 @@ The splash also:
 
 `tools/svg2strips.py` reads `docs/img/aicaflow.svg` and turns each stroke, and
 each filled dot, into frames along its centre line. A frame is a point, a
-normal and a colour. The colour is the dark-mode palette blended over the
-background, and the pulse's gradient is evaluated per frame.
+normal and a colour. The colour is the dark-mode palette with the stroke's
+opacity as alpha, and the pulse's gradient is evaluated per frame. The
+splash blends each vertex over the chosen background as it draws, in the
+same step as the fade.
 
 Each frame the splash loads a 2D view transform into XMTRX with KOS's
 `mat_load`: screen centre × rotation × zoom × (−focus). It offsets every
