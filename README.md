@@ -59,6 +59,7 @@ AFC checkpoints stay in SH4 RAM. See the
 - [DSP effects player](examples/dsp_effects_player/README.md) — interactive DSP-preset audition player.
 - [Dynamic SFX](examples/dynamic_sfx/README.md) — SH4-controlled pitch, position and intensity changes.
 - [Music player](examples/music_player/README.md) — three classical MIDI/SoundFont demonstrations.
+- [Logo splash](examples/logo_splash/README.md) — the logo as anti-aliased vector strips turning in out of the fog, with a pulse the DSP rings into a chord.
 
 The persistent BBA tuner is a development tool at `tools/tuner/server`; build
 it with `make tools`.
