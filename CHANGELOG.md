@@ -29,6 +29,18 @@ the commit history.
   the logo's solid colours are ones RGB565 holds exactly, so they show no
   dither in 16-bit modes; checked on hardware, where the old 0x141a2e
   dithered between three pixel values.
+- Stream channels, `<aicaflow/stream.h>`: sample data the program produces
+  while it plays, such as decoded music, speech or a movie's sound track. A
+  stream holds a ring per channel in a bank of its own, played by a looping
+  flow the library builds; `afx_stream_write()` stages planar PCM16 or AICA
+  ADPCM (long-stream mode) and G2 DMA moves it to the rings just behind the
+  play position, which the firmware's timer gives. The firmware and its ABI
+  are unchanged, and a program that opens no stream links none of it.
+  Checked on hardware with `make -C driver stream-check`
+  (tests/check_stream.c; docs/design/stream-channel.md).
+- `AFX_NO_FILE_IO` builds the library without `afx_bank_load_file()` and
+  `afx_flow_seek_index_load_file()`, for a C library without `fopen()`, such
+  as the Katana SDK's: such a library loads from memory only.
 - `<aicaflow/pan.h>`: `afx_pan_steps()` turns a pan position into signed
   DIPAN steps by the equal-power law that libultra and most mixers use,
   without floating point; `afx_dipan_add()` moves a DIPAN value by steps. A
@@ -248,6 +260,18 @@ the commit history.
 
 ### Fixed
 
+- `afx_sample_bank_stream_dma_begin()` gave up on the sound DMA channel when a
+  stream's last transfer ended between its two reads of the channel's owner,
+  so an upload failed on a free channel. It now waits whenever either read
+  saw a stream's transfers.
+- The host backend's free-running chip ran some 3% fast without a renderer:
+  each access advanced it by whole microseconds and dropped the rest, so a
+  program polling every sample or two counted 1033 timer ticks a second for
+  the firmware's 1002. It now keeps the part of a microsecond.
+- The software AICA decoded the byte behind a long-stream ADPCM loop's end
+  into the predictor at each wrap; it now decodes the loop's first sample.
+- `codec.c` no longer calls `memchr()`, which the Katana SDK's C library
+  lacks.
 - An instance slot was retired for good when its handle generation reached
   65535, so a game that starts one-shots for days (an attract loop) ran out of
   slots: about 4.2 million activations per boot, then every activation was

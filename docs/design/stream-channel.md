@@ -42,17 +42,24 @@ predictor at every wrap of a PCMS 3 loop. It now decodes the loop's first
 sample there. This follows the format's description and has not been compared
 with a console.
 
-## Not yet checked on a Dreamcast
+## Checked on a Dreamcast
 
-Everything above is tested on the PC backend only
-(`driver/host/tests/test_stream.c`), where DMA is immediate.
+`make -C driver stream-check` builds `driver/tests/check_stream.c`, which
+passed on a console on 8 December 2026: 8 s of PCM16 stereo with 31 bank
+uploads beside it, then 8 s of ADPCM mono, with no underrun. A recording of
+the console's HDMI audio shows clean tones of the expected pitch, each part
+8.0 s long and its level within 1%, with no phase jump or click. That settles:
 
 - ADPCM across the ring's wrap, on the real chip.
 - The one-tick allowance for a late key-on.
 - DMA chaining from the interrupt, and uploads while a stream plays.
-- The firmware keys the channels on one register write after another, so
-  stereo channels may start a few samples apart. Starting them on the same
-  sample would need a firmware change.
+
+The PC backend's tests (`driver/host/tests/test_stream.c`) run with DMA that
+is immediate.
+
+The firmware keys the channels on one register write after another, so stereo
+channels may start a few samples apart. Starting them on the same sample would
+need a firmware change.
 
 ## Left for later
 
