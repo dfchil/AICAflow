@@ -46,15 +46,21 @@ typedef struct {
   bool active;
   bool sound;   /* the sound is loaded and playing */
   bool started; /* the first update has been */
-  bool skipped;
-  float t; /* seconds since the first update */
+  bool skip_asked, skipped;
+  bool (*ready)(void *user);
+  void *user;
+  bool released; /* ready has said yes, or there is no ready */
+  float t;     /* the timeline: seconds since the first update, less any hold */
+  float clock; /* seconds since the first update */
   float fade_out_start, fade_out_end;
-  float picture_end; /* when the picture is over */
-  float flow_ended;  /* when the flow was first seen ended, or < 0 */
+  float picture_end;  /* on the timeline, when the picture is over */
+  float picture_over; /* on the clock, when it was over, or < 0 */
+  float flow_ended;   /* on the clock, when the flow was first seen ended, or < 0 */
   splash_view_t view;
   int32_t fade_q; /* 0 = all background colour, 256 = full colour */
   float cx, cy;   /* the screen's centre in pixels */
   float width_px; /* the logo's width at zoom 1 */
+  float xscale;   /* 2 with FSAA, which renders twice as wide, else 1 */
   pvr_poly_hdr_t core_hdr, feather_hdr;
 } splash_state_t;
 
@@ -78,21 +84,23 @@ static inline uint32_t faded(uint32_t rgb) {
 
 static inline float px_per_unit(void) { return s.view.zoom * (s.width_px / AICAFLOW_VIEW_W); }
 
-/* XMTRX = screen centre * rotation * zoom * (-focus): logo units to screen
- * pixels, x' = a x + b y + tx and y' = c x + d y + ty. XMTRX holds a matrix
- * by columns. What XMTRX held goes to saved. */
+/* XMTRX = FSAA stretch * screen centre * rotation * zoom * (-focus): logo
+ * units to render pixels, x' = a x + b y + tx and y' = c x + d y + ty. With
+ * FSAA the PVR renders twice as wide and scales x down, so x is doubled after
+ * the rest; the offsets, worked out in screen pixels, come out right with it.
+ * XMTRX holds a matrix by columns. What XMTRX held goes to saved. */
 static void load_view(matrix_t *saved) {
   alignas(32) matrix_t m = {{0}};
   float sn, cs;
   const float k = px_per_unit();
   fsincosr(s.view.angle, &sn, &cs);
   const float a = k * cs, b = -k * sn, c = k * sn, d = k * cs;
-  m[0][0] = a;
+  m[0][0] = a * s.xscale;
   m[0][1] = c;
-  m[1][0] = b;
+  m[1][0] = b * s.xscale;
   m[1][1] = d;
   m[2][2] = 1.0f;
-  m[3][0] = s.cx - a * s.view.fx - b * s.view.fy;
+  m[3][0] = (s.cx - a * s.view.fx - b * s.view.fy) * s.xscale;
   m[3][1] = s.cy - c * s.view.fx - d * s.view.fy;
   m[3][3] = 1.0f;
   mat_store(saved);
@@ -192,7 +200,7 @@ static void sound_follow(void) {
     float x, y, w = 0.0f;
     splash_lane_point(lane, SPLASH_AUDIO_TONE_LANES, &x, &y);
     mat_trans_single3_nodiv(x, y, w);
-    screen_x[lane] = (x - s.cx) / s.cx;
+    screen_x[lane] = x / (s.cx * s.xscale) - 1.0f;
   }
   mat_load(&saved);
   splash_audio_follow(screen_x, splash_fog(s.view.zoom));
@@ -227,6 +235,10 @@ static void compile_header(pvr_poly_hdr_t *hdr, pvr_list_t list) {
 
 uint32_t afx_splash_background(void) { return AICAFLOW_BG; }
 
+/* The PVR's own FSAA bit, the one that makes it scale x down: read from the
+ * hardware, so the splash draws as the PVR scales whatever set it. */
+static float fsaa_xscale(void) { return PVR_GET(PVR_SCALER_CFG) & PVR_SCALER_CFG_FSAA ? 2.0f : 1.0f; }
+
 int afx_splash_begin(const afx_splash_options_t *options) {
   const afx_splash_options_t defaults = AFX_SPLASH_DEFAULTS;
   if (!options) {
@@ -237,11 +249,16 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   s.fade_out_start = FADE_OUT_START;
   s.fade_out_end = FADE_OUT_END;
   s.picture_end = SPLASH_SECONDS;
+  s.picture_over = -1.0f;
   s.flow_ended = -1.0f;
+  s.ready = options->ready;
+  s.user = options->user;
+  s.released = !options->ready;
   s.view = splash_view_at(0.0f);
   s.cx = (float)vid_mode->width * 0.5f;
   s.cy = (float)vid_mode->height * 0.5f;
   s.width_px = (float)vid_mode->width * SPLASH_WIDTH_FRACTION;
+  s.xscale = fsaa_xscale();
   fog_setup();
   compile_header(&s.core_hdr, PVR_LIST_OP_POLY);
   compile_header(&s.feather_hdr, PVR_LIST_TR_POLY);
@@ -257,6 +274,19 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   return result;
 }
 
+/* Fades out from wherever the fade is now, down to nothing in SKIP_SECONDS
+ * or less. */
+static void fade_out_now(void) {
+  s.skipped = true;
+  if (s.t >= s.picture_end) {
+    return; /* only the sound's tail was left */
+  }
+  const float now = splash_fade(s.t, s.fade_out_start, s.fade_out_end);
+  s.fade_out_start = s.t - (1.0f - now) * SKIP_SECONDS;
+  s.fade_out_end = s.fade_out_start + SKIP_SECONDS;
+  s.picture_end = fminf(s.picture_end, s.fade_out_end);
+}
+
 bool afx_splash_update(float seconds) {
   if (!s.active) {
     return false;
@@ -269,9 +299,23 @@ bool afx_splash_update(float seconds) {
       s.sound = false;
     }
   } else {
+    s.clock += seconds;
     s.t += seconds;
   }
+  /* Hold the landed logo, just before its fade-out, until the program is
+   * ready; a skip asks straight away. */
+  if (!s.released && (s.t >= FADE_OUT_START || s.skip_asked)) {
+    if (s.ready(s.user)) {
+      s.released = true;
+    } else if (s.t > FADE_OUT_START) {
+      s.t = FADE_OUT_START;
+    }
+  }
+  if (s.skip_asked && s.released && !s.skipped) {
+    fade_out_now();
+  }
   const float t = s.t;
+  s.xscale = fsaa_xscale(); /* a program may switch FSAA between frames */
   s.view = splash_view_at(fminf(t, SPLASH_SECONDS));
   s.fade_q = t >= s.picture_end ? 0 : (int32_t)(splash_fade(t, s.fade_out_start, s.fade_out_end) * 256.0f + 0.5f);
   if (s.sound) {
@@ -281,37 +325,30 @@ bool afx_splash_update(float seconds) {
     } else {
       sound_follow();
     }
+    if (s.flow_ended < 0.0f && splash_audio_ended()) {
+      s.flow_ended = s.clock;
+    }
   }
   if (t < s.picture_end) {
     return true;
   }
+  if (s.picture_over < 0.0f) {
+    s.picture_over = s.clock;
+  }
   if (!s.sound || s.skipped) {
     return false;
   }
-  /* The picture is over: let the flow end and the DSP ring out. */
-  if (s.flow_ended < 0.0f && splash_audio_ended()) {
-    s.flow_ended = t;
+  /* The picture is over: let the DSP ring out after the flow's end. */
+  if (s.flow_ended >= 0.0f) {
+    return s.clock < s.flow_ended + SOUND_TAIL;
   }
-  if (s.flow_ended >= 0.0f && t >= s.flow_ended + SOUND_TAIL) {
-    return false;
-  }
-  return t < s.picture_end + SOUND_TAIL_MAX;
+  return s.clock < s.picture_over + SOUND_TAIL_MAX;
 }
 
 void afx_splash_skip(void) {
-  if (!s.active || s.skipped) {
-    return;
+  if (s.active) {
+    s.skip_asked = true;
   }
-  s.skipped = true;
-  if (s.t >= s.picture_end) {
-    s.picture_end = s.t; /* only the sound's tail was left */
-    return;
-  }
-  /* From wherever the fade is now down to nothing in SKIP_SECONDS or less. */
-  const float now = splash_fade(s.t, s.fade_out_start, s.fade_out_end);
-  s.fade_out_start = s.t - (1.0f - now) * SKIP_SECONDS;
-  s.fade_out_end = s.fade_out_start + SKIP_SECONDS;
-  s.picture_end = fminf(s.picture_end, s.fade_out_end);
 }
 
 void afx_splash_end(void) {

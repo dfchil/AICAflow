@@ -13,6 +13,9 @@ static afx_bank_t bank;
 static afx_asset_t flow;
 static afx_instance_t instance;
 static bool scene_installed;
+/* The firmware has reported the instance running: until then its status is
+ * still AFX_FREE, which does not mean it has ended. */
+static bool seen_running;
 /* The values last sent, per lane modifier; a failed send is sent again. */
 static uint8_t sent[3][32];
 static bool sent_valid[3];
@@ -122,6 +125,7 @@ int splash_audio_load(void) {
   bank = (afx_bank_t){0};
   flow = 0;
   instance = 0;
+  seen_running = false;
   memset(sent_valid, 0, sizeof(sent_valid));
   int result = SPLASH_SOUND_PULSE ? resonator_room(&program)
                                   : afx_dsp_program_room(&program, 24000, 12000, false, 320, true);
@@ -149,7 +153,12 @@ bool splash_audio_ended(void) {
   if (afx_instance_status(instance, &status) != AFX_OK) {
     return true; /* recycled: it ended */
   }
-  return status.state == AFX_DONE || status.state == AFX_ERROR || status.state == AFX_FREE;
+  const uint32_t state = status.state;
+  if (state == AFX_FREE) {
+    return seen_running;
+  }
+  seen_running = true;
+  return state == AFX_DONE || state == AFX_ERROR;
 }
 
 void splash_audio_gain(uint8_t gain) {
@@ -201,7 +210,7 @@ void splash_audio_unload(void) {
     (void)afx_instance_stop(instance);
   }
   if (flow) {
-    (void)afx_asset_free(flow);
+    (void)afx_asset_release(flow);
   }
   if (bank.asset) {
     (void)afx_bank_release(&bank);
