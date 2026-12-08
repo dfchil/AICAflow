@@ -6,6 +6,3 @@
 	url = https://github.com/dfchil/AICAforge.git
 	branch = main
 	update = none
-[submodule "dependencies/sh4zam"]
-	path = dependencies/sh4zam
-	url = https://github.com/gyrovorbis/sh4zam.git
