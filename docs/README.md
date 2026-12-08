@@ -36,7 +36,9 @@
 - [Dynamic SFX](../examples/dynamic_sfx/README.md) — live sound controls.
 - [Music player](../examples/music_player/README.md) — playlist, profiles and visualisation.
 - [Player framework](../examples/player_framework/README.md) — shared example UI.
-- [Runtime tools](../tools/README.md) — tuner and asset validator.
+- [Runtime tools](../tools/README.md) — tuner, sound test and asset validator.
+- [Sound test](soundtest.md) — the same script on the host and the console,
+  compared sound by sound.
 - [Tuner reference](tuner.md) and [server setup](../tools/tuner/server/README.md).
 
 ## Asset authoring
