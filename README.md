@@ -1,5 +1,7 @@
 # AICAflow
 
+<p><img height="96" src="./docs/img/aicaflow.svg" alt="AICAflow logo" /></p>
+
 AICAflow is a Dreamcast audio runtime for the Yamaha AICA.
 [AICAforge](https://github.com/dfchil/AICAforge) is its standalone native
 authoring toolchain: MIDI/SoundFonts, raw PCM, N64 CSeq/ALBank and Sega MultiPCM
