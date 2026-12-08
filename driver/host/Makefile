@@ -34,12 +34,18 @@ WEB_BUILD := build/web
 PC_OBJS := $(patsubst %.c,$(PC_BUILD)/%.o,$(subst ../,up/,$(LIB_SRCS)))
 WEB_OBJS := $(patsubst %.c,$(WEB_BUILD)/%.o,$(subst ../,up/,$(LIB_SRCS)))
 
-all: libaicaflow_pc.a afx_render
+all: libaicaflow_pc.a afx_render afx_soundtest
 web: libaicaflow_web.a
 
 afx_render: tools/afx_render.c libaicaflow_pc.a
 	$(CC) -std=gnu11 $(CFLAGS) $(WARNINGS) -Iinclude -I../sh4/include -I../include -I../format/include \
 		-DAFX_RENDER_FIRMWARE='"$(abspath ../../firmware/aicaflow.drv)"' $< libaicaflow_pc.a -pthread -lm -o $@
+
+# The sound test's host side (tools/soundtest/, docs/soundtest.md).
+afx_soundtest: ../../tools/soundtest/afx_soundtest.c libaicaflow_pc.a
+	$(CC) -std=gnu11 $(CFLAGS) $(WARNINGS) -Iinclude -I../sh4/include -I../include -I../format/include \
+		-DAFX_SOUNDTEST_HOST -DAFX_SOUNDTEST_FIRMWARE='"$(abspath ../../firmware/aicaflow.drv)"' \
+		$< libaicaflow_pc.a -pthread -lm -o $@
 
 libaicaflow_pc.a: $(PC_OBJS)
 	@rm -f $@
@@ -123,7 +129,7 @@ web-check: $(WEB_TEST_BUILD)/test_host.js $(addprefix $(WEB_TEST_BUILD)/,$(addsu
 	@for check in $(CHECKS); do echo "== $$check (web)"; node $(WEB_TEST_BUILD)/$$check.js || exit 1; done
 
 clean:
-	rm -rf build libaicaflow_pc.a libaicaflow_web.a afx_render
+	rm -rf build libaicaflow_pc.a libaicaflow_web.a afx_render afx_soundtest
 
 .PRECIOUS: $(TEST_BUILD)/src/%.c $(TEST_BUILD)/src/check_%.c
 .PHONY: all web check web-check clean

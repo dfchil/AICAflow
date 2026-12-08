@@ -40,4 +40,5 @@ tools/__pycache__/
 /driver/host/libaicaflow_pc.a
 /driver/host/libaicaflow_web.a
 /driver/host/afx_render
+/driver/host/afx_soundtest
 *.dSYM/
