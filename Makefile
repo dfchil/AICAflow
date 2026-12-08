@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 
 KOS_ENV ?= /opt/toolchains/dc/kos/environ.sh
-EXAMPLES := quickstart multiple_dsp_effects dynamic_sfx dsp_effects_player music_player
+EXAMPLES := quickstart multiple_dsp_effects dynamic_sfx dsp_effects_player music_player logo_splash
 TOOLS := tuner/server
 
 .PHONY: all examples tools check firmware firmware-check clean
@@ -31,7 +31,7 @@ authoring-dependencies:
 	$(MAKE) -C dependencies/AICAforge dependencies
 
 dependencies: authoring-dependencies
-	git -c submodule.recurse=false submodule update --init --checkout -- dependencies/enDjinn
+	git -c submodule.recurse=false submodule update --init --checkout -- dependencies/enDjinn dependencies/sh4zam
 
 update-dependencies:
 	git -c submodule.recurse=false submodule update --init --remote --checkout -- dependencies/AICAforge
