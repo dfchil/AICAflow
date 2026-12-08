@@ -59,14 +59,22 @@ AFC checkpoints stay in SH4 RAM. See the
 - [DSP effects player](examples/dsp_effects_player/README.md) — interactive DSP-preset audition player.
 - [Dynamic SFX](examples/dynamic_sfx/README.md) — SH4-controlled pitch, position and intensity changes.
 - [Music player](examples/music_player/README.md) — three classical MIDI/SoundFont demonstrations.
-- [Logo splash](examples/logo_splash/README.md) — the logo as anti-aliased vector strips turning in out of the fog, with a pulse the DSP rings into a chord.
+- [Logo splash](examples/logo_splash/README.md) — the AICAflow splash screen on its own, in a plain KOS program.
 
 The persistent BBA tuner is a development tool at `tools/tuner/server`; build
 it with `make tools`.
 
 Interactive examples use the pinned `dependencies/enDjinn` submodule. The core
-driver does not. `music_player` downloads its declared MIDI and SoundFont
+driver and the logo splash do not. `music_player` downloads its declared MIDI and SoundFont
 inputs on its first build; see its README to supply a different SoundFont.
+
+## Splash screen
+
+[`driver/splash`](driver/splash/README.md) builds `libaicaflow_splash.a`: the
+AICAflow logo turning in out of the fog, with a pulse the DSP rings into a
+chord. Any KOS program that uses AICAflow can play it with one call,
+`afx_splash_run()`, or drive it from its own frame loop. It needs only KOS and
+AICAflow.
 
 ## Documentation
 
