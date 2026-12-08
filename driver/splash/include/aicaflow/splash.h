@@ -8,10 +8,29 @@
  *
  * Before the splash:
  * - the PVR is initialised (pvr_init) with the opaque and translucent lists;
- * - for the sound, AICAflow is initialised (afx_init). Run the splash before
- *   installing a DSP scene or loading the program's own assets: it installs
+ * - for the sound, AICAflow is initialised (afx_init). The splash installs
  *   its own DSP program and loads a small bank and flow, and frees all of it
  *   again, the DSP turned off, by the time it returns or afx_splash_end().
+ *   Install the program's own DSP scene only after that.
+ *
+ * Loading behind the splash: another thread may read files and load
+ * textures while the splash plays, but must leave AICAflow alone until the
+ * splash is over: no banks, flows, scenes or DSP programs. Set .ready so the
+ * logo stays up until the loading is done:
+ *
+ *   static atomic_bool loaded;
+ *   static bool is_loaded(void *user) { (void)user; return loaded; }
+ *   static void *load(void *arg) { ...; loaded = true; return NULL; }
+ *
+ *   kthread_t *loader = thd_create(0, load, NULL);
+ *   afx_splash_options_t options = AFX_SPLASH_DEFAULTS;
+ *   options.ready = is_loaded;
+ *   afx_splash_run(&options);
+ *   thd_join(loader, NULL);
+ *   ... then upload the AICAflow assets the thread read into memory
+ *
+ * Texture uploads through the store queues wait for the end of each splash
+ * frame.
  *
  * The splash sets the PVR's fog table and fog colour; a program that uses
  * table fog sets its own again afterwards.
@@ -30,7 +49,8 @@
  *   afx_splash_end();                             once update returns false
  *
  * Clear the screen to afx_splash_background(). The splash centres itself on
- * vid_mode's resolution and draws at z from about 0.4 to 1.1. */
+ * vid_mode's resolution, with or without FSAA, and draws at z from about 0.4
+ * to 1.1. */
 #ifndef AICAFLOW_SPLASH_H
 #define AICAFLOW_SPLASH_H
 
@@ -44,9 +64,14 @@ extern "C" {
 typedef struct {
     bool sound;     /* Play the sound. AICAflow must be initialised. */
     bool skippable; /* afx_splash_run only: START or A on any controller skips. */
+    /* NULL, or asked every frame once the logo has landed and is about to
+     * fade out: the logo stays up until it returns true. It runs on the
+     * splash's thread. A skip fades out as soon as it is true. */
+    bool (*ready)(void *user);
+    void *user; /* passed to ready */
 } afx_splash_options_t;
 
-#define AFX_SPLASH_DEFAULTS {.sound = true, .skippable = true}
+#define AFX_SPLASH_DEFAULTS {.sound = true, .skippable = true, .ready = NULL, .user = NULL}
 
 /* Runs the whole splash: a PVR scene per frame until it is over, then
  * afx_splash_end(). Returns AFX_OK, or the negative afx_result_t that kept
@@ -64,7 +89,7 @@ bool afx_splash_update(float seconds);
  * direct rendering. XMTRX is left as it was. */
 void afx_splash_draw_opaque(void);
 void afx_splash_draw_translucent(void);
-/* Fades the splash out now, over half a second. */
+/* Fades the splash out now, over half a second, or once ready says so. */
 void afx_splash_skip(void);
 /* Stops the sound and frees what afx_splash_begin set up. */
 void afx_splash_end(void);

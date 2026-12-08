@@ -9,7 +9,8 @@ AICAflow:
 - **Sound:** a pulse, struck in an accelerating train, rings the AICA's DSP
   into a chord.
 
-It runs about 7.7 s with the sound's tail, or 0.5 s more after START or A.
+It runs about 7.7 s with the sound's tail, or until 0.5 s after START or A.
+It can also stay up while the program loads behind it.
 It needs only KOS and AICAflow: no enDjinn, textures or files.
 
 ```sh
@@ -55,16 +56,47 @@ Before the splash:
 - **PVR:** initialised with the opaque and translucent lists. The defaults do.
 - **AICAflow:** initialised, for the sound. With `.sound = false` the splash
   plays silently.
-- **Assets:** none loaded yet. The splash installs its own DSP program, bank
-  and flow. By the time `afx_splash_run` or `afx_splash_end` returns, it has
-  freed them and turned the DSP off. Run it before installing a DSP scene or
-  loading the program's own assets.
+- **DSP:** the splash installs its own DSP program, bank and flow. By the
+  time `afx_splash_run` or `afx_splash_end` returns, it has freed them and
+  turned the DSP off. Install the program's own DSP scene afterwards.
+
+## Loading behind the splash
+
+Another thread can load while the splash plays. Set `.ready` to a function
+that says when the loading is done:
+
+```c
+static atomic_bool loaded;
+static bool is_loaded(void *user) { (void)user; return loaded; }
+static void *load(void *arg) { /* read files, load textures */ loaded = true; return NULL; }
+
+kthread_t *loader = thd_create(0, load, NULL);
+afx_splash_options_t options = AFX_SPLASH_DEFAULTS;
+options.ready = is_loaded;
+afx_splash_run(&options);
+thd_join(loader, NULL);
+/* now upload the banks and flows the thread read, and install the DSP scene */
+```
+
+- **Waiting:** once the logo has landed and is about to fade out (5.4 s),
+  the splash asks `ready` every frame. It holds the logo there until `ready`
+  returns true, then fades out. A program that is ready sooner sees the
+  normal splash.
+- **Skipping:** a skip fades out as soon as `ready` is true.
+- **What the thread may load:** files and textures, but nothing from
+  AICAflow until the splash is over: no banks, flows, scenes or DSP programs.
+  The thread can read them into memory and the program uploads them after.
+- **Textures:** uploads through the store queues wait for the end of each
+  splash frame. KOS holds the store queues from `pvr_scene_begin` to
+  `pvr_scene_finish`.
+
+## Other effects
 
 The splash also:
 
 - uses the PVR's table fog and sets the fog table and colour. A program that
   uses table fog itself sets them again afterwards;
-- draws at z from about 0.4 to 1.1, centred on `vid_mode`'s resolution;
+- draws at z from about 0.4 to 1.1, centred on `vid_mode`'s resolution, with or without FSAA;
 - leaves XMTRX as it found it.
 
 ## How it draws

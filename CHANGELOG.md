@@ -11,13 +11,16 @@ the commit history.
   `<aicaflow/splash.h>`), for any KOS program that uses AICAflow.
   `afx_splash_run()` plays it, skippable with START or A; `afx_splash_begin()`,
   `_update()`, `_draw_opaque()`, `_draw_translucent()`, `_skip()` and
-  `_end()` fit it into a program's own frame loop. It needs only KOS: the
+  `_end()` fit it into a program's own frame loop. With `.ready` it stays up
+  while another thread loads, holding the landed logo until the loading is
+  done. It needs only KOS: the
   view uses KOS's XMTRX helpers, and the logo strips and the sound's bank and
   flow are committed as generated C (`make -C driver/splash assets` remakes
   them). It loads its own DSP program, bank and flow and frees them again.
   `examples/logo_splash` is now a plain KOS program that calls it; it no
   longer uses enDjinn, and the sh4zam submodule is gone. Checked on hardware:
-  the same picture and sound as before, and a skip fading out in 0.5 s.
+  the same picture and sound as before, a skip fading out in 0.5 s, and the
+  logo held until a loader thread was ready at 9 s.
 - `<aicaflow/pan.h>`: `afx_pan_steps()` turns a pan position into signed
   DIPAN steps by the equal-power law that libultra and most mixers use,
   without floating point; `afx_dipan_add()` moves a DIPAN value by steps. A
