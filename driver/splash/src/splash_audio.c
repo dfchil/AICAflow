@@ -1,4 +1,5 @@
 #include "splash_audio.h"
+#include "splash_assets.h"
 
 #include <aicaflow/bank.h>
 #include <aicaflow/dsp.h>
@@ -11,14 +12,10 @@
 static afx_bank_t bank;
 static afx_asset_t flow;
 static afx_instance_t instance;
-static volatile int ended;
-
-static void on_end(afx_instance_t which, const afx_instance_status_t *status, void *user) {
-  (void)which;
-  (void)status;
-  (void)user;
-  ended = 1;
-}
+static bool scene_installed;
+/* The values last sent, per lane modifier; a failed send is sent again. */
+static uint8_t sent[3][32];
+static bool sent_valid[3];
 
 /* Coefficients are Q15 with the low three bits clear. */
 static int16_t q15(double value) {
@@ -47,12 +44,8 @@ static int step(afx_dsp_program_t *p, uint8_t index, afx_dsp_step_t s, double co
 #define RES_COUNT 3
 #define RES_DAMP 0.5
 #define RES_RING_SECONDS 7.0
-#ifndef RES_INPUT
 #define RES_INPUT 1.0
-#endif
-#ifndef RES_TO_ROOM
 #define RES_TO_ROOM 0.3
-#endif
 static const double res_hz[RES_COUNT] = {87.307, 130.813, 220.0};
 /* Left and right weights: F2 in the middle, C3 left, A3 right. A short pulse
  * puts the same energy into each harmonic, so the higher combs, with fewer and
@@ -71,9 +64,7 @@ static const double res_right[RES_COUNT] = {0.80, 0.35, 0.40};
  *   110-124 left and right: room combs (TEMP100-112) plus resonators. */
 #define ROOM_FEEDBACK 25600
 #define ROOM_DAMPING 12000
-#ifndef ROOM_WET
 #define ROOM_WET 1.25
-#endif
 #define T_IN 40
 #define T_Z(k) (20 + 4 * (k))
 static int resonator_room(afx_dsp_program_t *p) {
@@ -124,36 +115,48 @@ static int resonator_room(afx_dsp_program_t *p) {
   return r;
 }
 
-int splash_audio_load(const void *firmware, uint32_t firmware_bytes, const void *bank_data,
-                      uint32_t bank_bytes, const void *flow_data, uint32_t flow_bytes) {
+/* AICAflow is already running: the program started it. The scene goes in
+ * first, so its delay ring does not split the asset arena. */
+int splash_audio_load(void) {
   afx_dsp_program_t program;
-  int result = afx_init(firmware, firmware_bytes);
-  if (result) {
-    return result;
-  }
-  afx_set_end_callback(on_end, NULL);
-  /* The scene first, so its delay ring does not split the asset arena. */
-  result = SPLASH_SOUND_PULSE ? resonator_room(&program)
-                              : afx_dsp_program_room(&program, 24000, 12000, false, 320, true);
+  bank = (afx_bank_t){0};
+  flow = 0;
+  instance = 0;
+  memset(sent_valid, 0, sizeof(sent_valid));
+  int result = SPLASH_SOUND_PULSE ? resonator_room(&program)
+                                  : afx_dsp_program_room(&program, 24000, 12000, false, 320, true);
   if (!result) {
     result = afx_dsp_scene_program(&program, sizeof(program));
   }
+  scene_installed = result == AFX_OK;
   if (!result) {
-    result = afx_bank_load_memory(&bank, bank_data, bank_bytes);
+    result = afx_bank_load_memory(&bank, splash_bank, splash_bank_bytes);
   }
   if (!result) {
-    result = afx_bank_flow_upload(&bank, flow_data, flow_bytes, &flow);
+    result = afx_bank_flow_upload(&bank, splash_flow, splash_flow_bytes, &flow);
   }
   return result;
 }
 
 int splash_audio_start(void) { return afx_instance_activate(flow, &instance); }
 
-int splash_audio_ended(void) { return ended; }
+/* Polled rather than through the end callback, which belongs to the program. */
+bool splash_audio_ended(void) {
+  afx_instance_status_t status;
+  if (!instance) {
+    return true;
+  }
+  if (afx_instance_status(instance, &status) != AFX_OK) {
+    return true; /* recycled: it ended */
+  }
+  return status.state == AFX_DONE || status.state == AFX_ERROR || status.state == AFX_FREE;
+}
 
-/* The values last sent, per modifier; a failed send is sent again next time. */
-static uint8_t sent[3][32];
-static bool sent_valid[3];
+void splash_audio_gain(uint8_t gain) {
+  if (instance) {
+    (void)afx_instance_gain(instance, gain);
+  }
+}
 
 static void send_lanes(int slot, uint32_t modifier, const uint8_t values[32]) {
   if (sent_valid[slot] && !memcmp(sent[slot], values, SPLASH_AUDIO_LANES)) {
@@ -192,13 +195,21 @@ void splash_audio_follow(const float screen_x[SPLASH_AUDIO_LANES], float distanc
   send_lanes(2, AFX_LANE_DSP_SEND, send);
 }
 
+/* A flow or bank still in use is freed once its instance is recycled. */
 void splash_audio_unload(void) {
-  afx_dsp_scene_disable();
+  if (instance && !splash_audio_ended()) {
+    (void)afx_instance_stop(instance);
+  }
   if (flow) {
-    afx_asset_free(flow);
+    (void)afx_asset_free(flow);
   }
   if (bank.asset) {
-    afx_bank_release(&bank);
+    (void)afx_bank_release(&bank);
   }
-  afx_shutdown();
+  if (scene_installed) {
+    (void)afx_dsp_scene_disable();
+  }
+  instance = 0;
+  flow = 0;
+  scene_installed = false;
 }

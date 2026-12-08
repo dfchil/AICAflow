@@ -31,7 +31,7 @@ authoring-dependencies:
 	$(MAKE) -C dependencies/AICAforge dependencies
 
 dependencies: authoring-dependencies
-	git -c submodule.recurse=false submodule update --init --checkout -- dependencies/enDjinn dependencies/sh4zam
+	git -c submodule.recurse=false submodule update --init --checkout -- dependencies/enDjinn
 
 update-dependencies:
 	git -c submodule.recurse=false submodule update --init --remote --checkout -- dependencies/AICAforge
@@ -61,6 +61,7 @@ clean:
 	@for example in $(EXAMPLES); do $(MAKE) -C examples/$$example clean; done
 	@for tool in $(TOOLS); do $(MAKE) -C tools/$$tool clean; done
 	$(MAKE) -C driver clean
+	$(MAKE) -C driver/splash clean
 
 format-check:
 	$(MAKE) -C driver/format check
