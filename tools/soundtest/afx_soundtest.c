@@ -21,6 +21,7 @@
 #include <aicaflow/bank.h>
 #include <aicaflow/dsp.h>
 #include <aicaflow/host.h>
+#include <aicaflow/protocol.h>
 #include <aicaflow/song.h>
 
 #include <stdbool.h>
@@ -31,7 +32,6 @@
 
 #ifdef AFX_SOUNDTEST_HOST
 #include <aicaflow/host_audio.h>
-#include <sched.h>
 #else
 #include <kos.h>
 static const uint8_t firmware[] = {
@@ -73,7 +73,7 @@ typedef struct {
   int flow;
   afx_instance_t instance;
   uint32_t start;
-  volatile uint32_t end;
+  uint32_t end;
   const char *ended_by;
 } slot_t;
 
@@ -84,9 +84,9 @@ static int flow_count;
 static event_t events[MAX_EVENTS];
 static int event_count;
 static slot_t slots[MAX_SLOTS];
-static volatile int slot_count;
+static int slot_count;
 static char base[512];
-static volatile uint32_t frames_now; /* host: frames rendered so far */
+static uint32_t frames_now; /* host: frames rendered so far */
 
 static void path_join(char *out, size_t size, const char *name) {
   snprintf(out, size, "%s%s", base, name);
@@ -241,27 +241,21 @@ static int load_script(const char *path) {
   return 0;
 }
 
-static void on_end(afx_instance_t instance, const afx_instance_status_t *status, void *user) {
-  (void)status;
-  (void)user;
-  for (int i = slot_count - 1; i >= 0; i--) {
-    if (slots[i].instance == instance && slots[i].end == 0) {
-      slots[i].end = frames_now;
-      slots[i].ended_by = "end";
-      return;
-    }
-  }
-}
-
 /* Runs one timed line. A refused activation is retried by the caller. */
 static int run_event(const event_t *e, uint32_t now_ms) {
   int s, result = 0;
   switch (e->op) {
   case OP_PLAY: {
-    if (slot_count == MAX_SLOTS) return 0;
+    if (slot_count == MAX_SLOTS) {
+      fprintf(stderr, "soundtest: %u ms: more than %d plays, %s not played\n", (unsigned)e->ms,
+              MAX_SLOTS, e->label);
+      return 0;
+    }
     afx_instance_t instance;
     result = afx_instance_activate(flows[e->flow].asset, &instance);
     if (result) return result;
+    /* As a game would: on the console the firmware may take the activation
+     * a pass before the gain, so the onset can start at full gain. */
     if (e->value != 255) afx_instance_gain(instance, (uint8_t)e->value);
     slot_t *slot = &slots[slot_count];
     snprintf(slot->label, sizeof(slot->label), "%s", e->label);
@@ -313,6 +307,22 @@ static void json_string(FILE *out, const char *s) {
   fputc('"', out);
 }
 
+/* Each open play's state, read from the AICA after every step, so the ends
+ * in the JSON do not depend on when AICAflow's event thread runs. */
+static void poll_ends(void) {
+  for (int i = 0; i < slot_count; i++) {
+    if (slots[i].end) continue;
+    afx_instance_status_t status;
+    int result = afx_instance_refresh(slots[i].instance);
+    if (!result) result = afx_instance_status(slots[i].instance, &status);
+    if (result || (status.state & AFX_STATE_MASK) == AFX_DONE ||
+        (status.state & AFX_STATE_MASK) == AFX_ERROR) {
+      slots[i].end = frames_now;
+      slots[i].ended_by = "end";
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc != 3) {
     fprintf(stderr, "usage: afx_soundtest script.txt out.wav\n");
@@ -331,7 +341,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "soundtest: afx_init %d\n", result);
     return 1;
   }
-  afx_set_end_callback(on_end, NULL);
   if (load_script(argv[1])) return 1;
 
   FILE *out = fopen(argv[2], "wb");
@@ -369,7 +378,7 @@ int main(int argc, char **argv) {
       if (buffer[i] >= 32767 || buffer[i] <= -32768) clipped++;
     fwrite(buffer, 4, step, out);
     frames_now += step;
-    sched_yield(); /* the event thread reports ends between steps */
+    poll_ends();
   }
   uint32_t frames = frames_now;
   memcpy(header, "RIFF", 4), put32(header + 4, 36 + frames * 4);
@@ -417,7 +426,6 @@ int main(void) {
     printf("SOUNDTEST afx_init %d\n", result);
     return 1;
   }
-  afx_set_end_callback(on_end, NULL);
   if (load_script("/pc/soundtest.txt")) return 1;
   printf("SOUNDTEST START\n");
   const uint64_t start = timer_us_gettime64();
