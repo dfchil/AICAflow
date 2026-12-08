@@ -1,5 +1,6 @@
 /* The splash's timeline: where the camera is, how faded and how far into the
- * fog the logo is, at each moment. The picture and the sound both read it. */
+ * fog the logo is, at each moment. The sound (tools/splash_sound.c) is timed
+ * to it: its chord lands at 2.0 s, as the logo does. */
 #ifndef SPLASH_TIMELINE_H
 #define SPLASH_TIMELINE_H
 
@@ -29,20 +30,20 @@ typedef struct {
 } splash_move_t;
 
 /* Turn into place from a quarter turn counter-clockwise and further away,
- * landing as the sound's last strike does, then drift slightly closer while
- * it rings. Times in seconds. */
+ * landing with the fanfare's chord, then drift slightly closer while it
+ * rings. Times in seconds. */
 #define AT(zoom, degrees) {(zoom), (degrees) * (SPLASH_PI / 180.0f), LOGO_CX, LOGO_CY}
 static const splash_move_t splash_moves[] = {
-    {0.0f, 3.6f, AT(0.45f, -90.0f), AT(1.0f, 0.0f)},
-    {3.6f, 6.0f, AT(1.0f, 0.0f), AT(SPLASH_MAX_ZOOM, 0.0f)},
+    {0.0f, 2.0f, AT(0.45f, -90.0f), AT(1.0f, 0.0f)},
+    {2.0f, 4.2f, AT(1.0f, 0.0f), AT(SPLASH_MAX_ZOOM, 0.0f)},
 };
 #undef AT
 /* A short fade from the background so the first frame does not pop; the
  * fog does the rest of the fade-in. */
-#define FADE_IN_END 0.4f
-#define FADE_OUT_START 5.4f
-#define FADE_OUT_END 6.0f
-#define SPLASH_SECONDS 6.2f
+#define FADE_IN_END 0.3f
+#define FADE_OUT_START 3.6f
+#define FADE_OUT_END 4.2f
+#define SPLASH_SECONDS 4.3f
 
 /* Table fog stands for distance: a vertex's z (1/w) is the zoom, so the small,
  * far-away logo at the start sits deep in fog the colour of the background,
@@ -94,23 +95,6 @@ static inline splash_view_t splash_view_at(float t) {
     break;
   }
   return v;
-}
-
-/* Where the sound sits in the logo, in logo units. The chord's tones lie
- * along its middle line, bass at the centre and each higher tone further out,
- * alternating sides; the pulse is where the logo draws it, in the chip. */
-#define SPLASH_PULSE_X 81.0f
-#define SPLASH_PULSE_Y 100.0f
-static inline void splash_lane_point(int lane, int tone_lanes, float *x, float *y) {
-  if (lane >= tone_lanes) {
-    *x = SPLASH_PULSE_X;
-    *y = SPLASH_PULSE_Y;
-    return;
-  }
-  const float reach = AICAFLOW_VIEW_W * 0.5f - 30.0f;
-  const float side = lane & 1 ? 1.0f : -1.0f;
-  *x = LOGO_CX + side * reach * (float)lane / (float)(tone_lanes - 1);
-  *y = LOGO_CY;
 }
 
 #endif
