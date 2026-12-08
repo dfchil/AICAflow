@@ -46,11 +46,16 @@ typedef struct {
   bool active;
   bool sound;   /* the sound is loaded and playing */
   bool started; /* the first update has been */
-  bool skipped;
-  float t; /* seconds since the first update */
+  bool skip_asked, skipped;
+  bool (*ready)(void *user);
+  void *user;
+  bool released; /* ready has said yes, or there is no ready */
+  float t;     /* the timeline: seconds since the first update, less any hold */
+  float clock; /* seconds since the first update */
   float fade_out_start, fade_out_end;
-  float picture_end; /* when the picture is over */
-  float flow_ended;  /* when the flow was first seen ended, or < 0 */
+  float picture_end;  /* on the timeline, when the picture is over */
+  float picture_over; /* on the clock, when it was over, or < 0 */
+  float flow_ended;   /* on the clock, when the flow was first seen ended, or < 0 */
   splash_view_t view;
   int32_t fade_q; /* 0 = all background colour, 256 = full colour */
   float cx, cy;   /* the screen's centre in pixels */
@@ -237,7 +242,11 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   s.fade_out_start = FADE_OUT_START;
   s.fade_out_end = FADE_OUT_END;
   s.picture_end = SPLASH_SECONDS;
+  s.picture_over = -1.0f;
   s.flow_ended = -1.0f;
+  s.ready = options->ready;
+  s.user = options->user;
+  s.released = !options->ready;
   s.view = splash_view_at(0.0f);
   s.cx = (float)vid_mode->width * 0.5f;
   s.cy = (float)vid_mode->height * 0.5f;
@@ -257,6 +266,19 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   return result;
 }
 
+/* Fades out from wherever the fade is now, down to nothing in SKIP_SECONDS
+ * or less. */
+static void fade_out_now(void) {
+  s.skipped = true;
+  if (s.t >= s.picture_end) {
+    return; /* only the sound's tail was left */
+  }
+  const float now = splash_fade(s.t, s.fade_out_start, s.fade_out_end);
+  s.fade_out_start = s.t - (1.0f - now) * SKIP_SECONDS;
+  s.fade_out_end = s.fade_out_start + SKIP_SECONDS;
+  s.picture_end = fminf(s.picture_end, s.fade_out_end);
+}
+
 bool afx_splash_update(float seconds) {
   if (!s.active) {
     return false;
@@ -269,7 +291,20 @@ bool afx_splash_update(float seconds) {
       s.sound = false;
     }
   } else {
+    s.clock += seconds;
     s.t += seconds;
+  }
+  /* Hold the landed logo, just before its fade-out, until the program is
+   * ready; a skip asks straight away. */
+  if (!s.released && (s.t >= FADE_OUT_START || s.skip_asked)) {
+    if (s.ready(s.user)) {
+      s.released = true;
+    } else if (s.t > FADE_OUT_START) {
+      s.t = FADE_OUT_START;
+    }
+  }
+  if (s.skip_asked && s.released && !s.skipped) {
+    fade_out_now();
   }
   const float t = s.t;
   s.view = splash_view_at(fminf(t, SPLASH_SECONDS));
@@ -281,37 +316,30 @@ bool afx_splash_update(float seconds) {
     } else {
       sound_follow();
     }
+    if (s.flow_ended < 0.0f && splash_audio_ended()) {
+      s.flow_ended = s.clock;
+    }
   }
   if (t < s.picture_end) {
     return true;
   }
+  if (s.picture_over < 0.0f) {
+    s.picture_over = s.clock;
+  }
   if (!s.sound || s.skipped) {
     return false;
   }
-  /* The picture is over: let the flow end and the DSP ring out. */
-  if (s.flow_ended < 0.0f && splash_audio_ended()) {
-    s.flow_ended = t;
+  /* The picture is over: let the DSP ring out after the flow's end. */
+  if (s.flow_ended >= 0.0f) {
+    return s.clock < s.flow_ended + SOUND_TAIL;
   }
-  if (s.flow_ended >= 0.0f && t >= s.flow_ended + SOUND_TAIL) {
-    return false;
-  }
-  return t < s.picture_end + SOUND_TAIL_MAX;
+  return s.clock < s.picture_over + SOUND_TAIL_MAX;
 }
 
 void afx_splash_skip(void) {
-  if (!s.active || s.skipped) {
-    return;
+  if (s.active) {
+    s.skip_asked = true;
   }
-  s.skipped = true;
-  if (s.t >= s.picture_end) {
-    s.picture_end = s.t; /* only the sound's tail was left */
-    return;
-  }
-  /* From wherever the fade is now down to nothing in SKIP_SECONDS or less. */
-  const float now = splash_fade(s.t, s.fade_out_start, s.fade_out_end);
-  s.fade_out_start = s.t - (1.0f - now) * SKIP_SECONDS;
-  s.fade_out_end = s.fade_out_start + SKIP_SECONDS;
-  s.picture_end = fminf(s.picture_end, s.fade_out_end);
 }
 
 void afx_splash_end(void) {
