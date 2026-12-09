@@ -1,6 +1,7 @@
 /* The AICAflow splash screen: the logo turning in out of the fog as
- * anti-aliased vector strips, while a pulse struck in an accelerating train
- * rings the AICA's DSP into a chord. About 7.7 s with the sound's tail.
+ * anti-aliased vector strips, while a short fanfare spells the name, A-C-A,
+ * and lands on a chord that rings through the AICA's DSP. About 5.5 s with
+ * the sound's tail.
  *
  * Link driver/splash/libaicaflow_splash.a before driver/sh4/libaicaflow_host.a
  * and add driver/splash/include to the include path. It needs only KOS and

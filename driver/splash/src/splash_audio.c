@@ -7,7 +7,6 @@
 
 #include <math.h>
 #include <stdbool.h>
-#include <string.h>
 
 static afx_bank_t bank;
 static afx_asset_t flow;
@@ -16,9 +15,6 @@ static bool scene_installed;
 /* The firmware has reported the instance running: until then its status is
  * still AFX_FREE, which does not mean it has ended. */
 static bool seen_running;
-/* The values last sent, per lane modifier; a failed send is sent again. */
-static uint8_t sent[3][32];
-static bool sent_valid[3];
 
 /* Coefficients are Q15 with the low three bits clear. */
 static int16_t q15(double value) {
@@ -32,21 +28,23 @@ static int step(afx_dsp_program_t *p, uint8_t index, afx_dsp_step_t s, double co
   return result ? result : afx_dsp_program_coefficient(p, index, q15(coefficient));
 }
 
-/* The pulse's resonators: three damped feedback combs, each a delay line
- * whose length is one period of a chord tone (F2, C3, A3), so a click rings on
- * at that pitch and its harmonics, darkening as the one-pole low-pass in the
- * loop takes the top off every pass. Per sample, for each comb:
+/* The resonators: three damped feedback combs, each a delay line whose
+ * length is one period of a chord tone (F2, C3, A3), so what reaches them
+ * rings on at that pitch and its harmonics, darkening as the one-pole
+ * low-pass in the loop takes the top off every pass. Per sample, for each
+ * comb:
  *
  *   z = g d y[n - N] + (1 - d) z      (z is the filtered, scaled echo)
  *   y[n] = pulse + z
  *
- * The loop's gain at low frequencies is g, set per comb for about seven
- * seconds' ring; the filter adds (1 - d) / d samples of delay, so N is one
- * period less that. They take the pulse from MIXS1 and feed a small room on
- * MIXS0, so they ring in the same room as the bloom. */
+ * The loop's gain at low frequencies is g, set per comb for about two and a
+ * half seconds' ring; the filter adds (1 - d) / d samples of delay, so N is
+ * one period less that. They take MIXS1, where the flow sends the pulse and,
+ * softly, the landing chord, whose notes are their tunings, and feed a small
+ * room on MIXS0, so they ring in the same room as the rest. */
 #define RES_COUNT 3
-#define RES_DAMP 0.5
-#define RES_RING_SECONDS 7.0
+#define RES_DAMP 0.35
+#define RES_RING_SECONDS 2.5
 #define RES_INPUT 1.0
 #define RES_TO_ROOM 0.3
 static const double res_hz[RES_COUNT] = {87.307, 130.813, 220.0};
@@ -126,9 +124,7 @@ int splash_audio_load(void) {
   flow = 0;
   instance = 0;
   seen_running = false;
-  memset(sent_valid, 0, sizeof(sent_valid));
-  int result = SPLASH_SOUND_PULSE ? resonator_room(&program)
-                                  : afx_dsp_program_room(&program, 24000, 12000, false, 320, true);
+  int result = resonator_room(&program);
   if (!result) {
     result = afx_dsp_scene_program(&program, sizeof(program));
   }
@@ -165,43 +161,6 @@ void splash_audio_gain(uint8_t gain) {
   if (instance) {
     (void)afx_instance_gain(instance, gain);
   }
-}
-
-static void send_lanes(int slot, uint32_t modifier, const uint8_t values[32]) {
-  if (sent_valid[slot] && !memcmp(sent[slot], values, SPLASH_AUDIO_LANES)) {
-    return;
-  }
-  /* The firmware ignores a mask naming lanes the flow does not have, and a
-   * flow without the pulse has no lane 16. */
-  const uint32_t mask = (1u << (SPLASH_AUDIO_TONE_LANES + SPLASH_SOUND_PULSE)) - 1u;
-  if (afx_instance_lanes_set(instance, modifier, 0, mask, values) == AFX_OK) {
-    memcpy(sent[slot], values, sizeof(sent[slot]));
-    sent_valid[slot] = true;
-  }
-}
-
-/* Pan follows each lane across the screen, so the sound is mono while the
- * logo stands on end and spreads as it turns flat. Distance takes up to
- * about 12 dB off the level and adds up to 12 dB of reverb send: the flow
- * sends at IMXL 15, and close up the lanes bring the bloom down to IMXL 11,
- * its level in the plain bloom. The pulse keeps its full send: it is what
- * rings the resonators. */
-#define FOLLOW_PAN_STEPS 14.0f
-void splash_audio_follow(const float screen_x[SPLASH_AUDIO_LANES], float distance) {
-  if (!SPLASH_SOUND_FOLLOW || !instance) {
-    return;
-  }
-  uint8_t pan[32] = {0}, gain[32] = {0}, send[32] = {0};
-  const float near = 1.0f - 0.75f * distance;
-  for (int lane = 0; lane < SPLASH_AUDIO_LANES; lane++) {
-    const float steps = fmaxf(-FOLLOW_PAN_STEPS, fminf(FOLLOW_PAN_STEPS, screen_x[lane] * FOLLOW_PAN_STEPS));
-    pan[lane] = (uint8_t)(int8_t)lroundf(steps);
-    gain[lane] = (uint8_t)lroundf(255.0f * near * near);
-    send[lane] = lane == SPLASH_AUDIO_TONE_LANES ? 255 : (uint8_t)lroundf(255.0f * (11.0f + 4.0f * distance) / 15.0f);
-  }
-  send_lanes(0, AFX_LANE_PAN, pan);
-  send_lanes(1, AFX_LANE_GAIN, gain);
-  send_lanes(2, AFX_LANE_DSP_SEND, send);
 }
 
 /* A flow or bank still in use is freed once its instance is recycled. */
