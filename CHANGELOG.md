@@ -269,6 +269,11 @@ the commit history.
 
 ### Fixed
 
+- The splash kept its sound's bank after a skip: `afx_splash_end()` freed
+  the bank outright, which AICAflow refuses while the stopped flow still
+  retains it, so its 640 bytes of sound memory were never given back. It now
+  releases the bank, which goes with the flow once the flow's instance is
+  recycled.
 - `afx_sample_bank_stream_dma_begin()` gave up on the sound DMA channel when a
   stream's last transfer ended between its two reads of the channel's owner,
   so an upload failed on a free channel. It now waits whenever either read

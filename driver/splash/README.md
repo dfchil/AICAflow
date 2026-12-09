@@ -75,8 +75,10 @@ Before the splash:
 - **AICAflow:** initialised, for the sound. With `.sound = false` the splash
   plays silently.
 - **DSP:** the splash installs its own DSP program, bank and flow. By the
-  time `afx_splash_run` or `afx_splash_end` returns, it has freed them and
-  turned the DSP off. Install the program's own DSP scene afterwards.
+  time `afx_splash_run` or `afx_splash_end` returns, it has turned the DSP
+  off and freed its ring, and freed the bank and flow; after a skip, which
+  stops the flow, AICAflow frees those as it recycles the flow's instance.
+  Install the program's own DSP scene afterwards.
 
 ## Loading behind the splash
 

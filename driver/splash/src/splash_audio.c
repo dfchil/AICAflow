@@ -212,9 +212,12 @@ void splash_audio_unload(void) {
   if (flow) {
     (void)afx_asset_release(flow);
   }
+  /* A stopped flow retains the bank until its instance is recycled: released,
+   * the bank goes with the flow. */
   if (bank.asset) {
-    (void)afx_bank_release(&bank);
+    (void)afx_asset_release(bank.asset);
   }
+  bank = (afx_bank_t){0};
   if (scene_installed) {
     (void)afx_dsp_scene_disable();
   }

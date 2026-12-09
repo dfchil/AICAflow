@@ -9,9 +9,11 @@
  * Before the splash:
  * - the PVR is initialised (pvr_init) with the opaque and translucent lists;
  * - for the sound, AICAflow is initialised (afx_init). The splash installs
- *   its own DSP program and loads a small bank and flow, and frees all of it
- *   again, the DSP turned off, by the time it returns or afx_splash_end().
- *   Install the program's own DSP scene only after that.
+ *   its own DSP program and loads a small bank and flow. By the time it
+ *   returns or afx_splash_end() does, the DSP is off and its ring free, and
+ *   the bank and flow are freed, or after a skip are freed as AICAflow
+ *   recycles the stopped flow's instance. Install the program's own DSP scene
+ *   only after that.
  *
  * Loading behind the splash: another thread may read files and load
  * textures while the splash plays, but must leave AICAflow alone until the
