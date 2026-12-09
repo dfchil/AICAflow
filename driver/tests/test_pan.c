@@ -4,12 +4,14 @@
 
 #include "aicaflow/pan.h"
 
+static const double pi = 3.14159265358979323846; /* M_PI is not ISO C11. */
+
 /* The equal-power law in floating point: the level difference between the
  * sides, rounded to 3 dB steps. */
 static int reference(uint32_t position, uint32_t range) {
     if (position == 0) return -15;
     if (position >= range) return 15;
-    double db = 20.0 * log10(tan(M_PI / 2.0 * (double)position / (double)range));
+    double db = 20.0 * log10(tan(pi / 2.0 * (double)position / (double)range));
     long steps = lround(db / 3.0);
     return steps < -15 ? -15 : steps > 15 ? 15 : (int)steps;
 }
