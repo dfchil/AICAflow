@@ -24,6 +24,7 @@ LIB_SRCS := emu/aica.c src/firmware.c src/platform.c \
 	../sh4/src/allocator.c ../sh4/src/bank.c ../sh4/src/dma.c ../sh4/src/dsp.c \
 	../sh4/src/dsp_prefabs.c ../sh4/src/dsp_scene.c ../sh4/src/flow.c \
 	../sh4/src/instance.c ../sh4/src/ipc.c ../sh4/src/scene.c ../sh4/src/stream.c \
+	../sh4/src/adx.c ../sh4/src/adx_decode.c \
 	../common/firmware.c ../format/src/codec.c
 LIB_HEADERS := $(wildcard emu/*.h src/*.h shim/*.h shim/*/*.h include/aicaflow/*.h ../sh4/src/*.h \
 	../arm7/driver.c ../arm7/*.h \

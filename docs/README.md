@@ -11,6 +11,8 @@
 - [Testing](testing.md) — host checks and hardware verification.
 - [Host backend](design/host-backend.md) — AICAflow on a PC or in a browser,
   with a software AICA.
+- [ADX decoding](adx.md) — CRI ADX files to a stream's PCM, with the SH-4's
+  decoding in assembly.
 - [Song sample streaming](design/song-sample-streaming.md) — an idea for later:
   stream a song's samples by an offline plan instead of keeping them all resident.
 - [Release verification](release-check.md) — candidate checks and remaining work.
@@ -25,7 +27,8 @@
 - [AFX instruction language](../driver/format/docs/instruction-language.md) — control-stream bytecode.
 - [Public format code](../driver/format/README.md) — portable headers and codec.
 - C API: [playback](../driver/sh4/include/aicaflow/host.h),
-  [banks](../driver/sh4/include/aicaflow/bank.h), [DSP](../driver/sh4/include/aicaflow/dsp.h).
+  [banks](../driver/sh4/include/aicaflow/bank.h), [DSP](../driver/sh4/include/aicaflow/dsp.h),
+  [streams](../driver/sh4/include/aicaflow/stream.h), [ADX](../driver/sh4/include/aicaflow/adx.h).
 - [Driver contract](../driver/CONTRACT.md) and [ARM7 executor](../driver/arm7/README.md).
 
 ## Examples and tools

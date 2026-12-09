@@ -1,0 +1,884 @@
+! CRI ADX's decoding on the SH-4, for adx_decode.c, which calls these where
+! the data and the outputs lie where they need them. <aicaflow/adx.h> has the
+! arithmetic: a sample's sum is scale * step, then += c0 * newer, then
+! += c1 * older, as a FMUL and two FMACs, which round once each, and FTRC
+! truncates the sum to an integer, saturating, whose high halfword is the
+! sample. adx_decode.c's C gives the same samples and sums, bit for bit
+! (tests/check_adx.c).
+!
+! A sample's sum waits on the two before it, and a FMAC's result takes 3
+! cycles, so one channel alone decodes a sample in 6 cycles at best. The
+! stereo routine decodes a block of each channel at once, so that the two
+! chains overlap, reads one table entry of 8 bytes for both codes of a byte,
+! and writes two samples in a longword. Its order of instructions came from a
+! list scheduler over the SH-4's latencies, as measured on a console; it is
+! kept here as that scheduler wrote it.
+!
+! Each routine follows GCC's calling convention, saves what that has it save,
+! and runs with FPSCR.PR and SZ clear, as -m4-single and -m4-single-only call
+! a function. Neither checks a block's header for the end of the data.
+
+! The steps of a byte's two codes, the high 4 bits' then the low 4 bits', as
+! floats: the signed code times 65536. One entry of 8 bytes for each byte
+! from -128 to 127, which a routine indexes from the table's middle with the
+! signed byte times 8.
+    .section .rodata.afx_adx_sh4_steps, "a", %progbits
+    .type _afx_adx_sh4_steps, @object
+    .align 3
+_afx_adx_sh4_steps:
+    .irp high, -524288.0, -458752.0, -393216.0, -327680.0, -262144.0, -196608.0, -131072.0, -65536.0, 0.0, 65536.0, 131072.0, 196608.0, 262144.0, 327680.0, 393216.0, 458752.0
+    .irp low, 0.0, 65536.0, 131072.0, 196608.0, 262144.0, 327680.0, 393216.0, 458752.0, -524288.0, -458752.0, -393216.0, -327680.0, -262144.0, -196608.0, -131072.0, -65536.0
+    .float \high, \low
+    .endr
+    .endr
+    .size _afx_adx_sh4_steps, . - _afx_adx_sh4_steps
+
+! void afx_adx_sh4_stereo(const void *data, int32_t pairs, int16_t *left,
+!                         int16_t *right, float sums[6])
+! Decodes pairs pairs of blocks, left then right. sums holds the left
+! channel's newer and older, the right's, then c0 and c1, and takes the new
+! sums back. left and right each start on a cache line of 32 bytes: MOVCA.L
+! claims each line of output without reading it from memory, and the routine
+! writes all of it. PREF reads the next pair's data ahead.
+    .section .text.afx_adx_sh4_stereo, "ax", %progbits
+    .globl _afx_adx_sh4_stereo
+    .type _afx_adx_sh4_stereo, @function
+    .align 5
+_afx_adx_sh4_stereo:
+    mov.l   @r15,r1
+    mov.l   r8,@-r15
+    mov.l   r9,@-r15
+    mov.l   r10,@-r15
+    mov.l   r11,@-r15
+    mov.l   r12,@-r15
+    mov.l   r13,@-r15
+    mov.l   r14,@-r15
+    fmov.s  fr14,@-r15
+    fmov.s  fr15,@-r15
+    mov.l   r1,@-r15
+    mov.l   r5,@-r15
+    fmov.s  @r1+,fr7
+    fmov.s  @r1+,fr6
+    fmov.s  @r1+,fr11
+    fmov.s  @r1+,fr10
+    fmov.s  @r1+,fr2
+    fmov.s  @r1,fr14
+    mov.l   .Lmid_afx_adx_sh4_stereo,r8
+    mov     #3,r9
+    mov.w   .Lmask_afx_adx_sh4_stereo,r5
+    mov.l   @r15,r0
+    tst     r0,r0
+    bf      .Lstart_afx_adx_sh4_stereo
+    bra     .Ldone_afx_adx_sh4_stereo
+    nop
+    .align 2
+.Lmid_afx_adx_sh4_stereo:
+    .long   _afx_adx_sh4_steps+1024
+.Lmask_afx_adx_sh4_stereo:
+    .word   0x1fff
+    .align 5
+.Lstart_afx_adx_sh4_stereo:
+.Lpair_afx_adx_sh4_stereo:
+    mov.w @r4,r0
+    mov r4,r1
+    add #2,r1
+    mov r4,r2
+    add #20,r2
+    fmov fr2,fr0
+    swap.b r0,r0
+    mov.b @r2+,r3
+    and r5,r0
+    add #1,r0
+    lds r0,fpul
+    shld r9,r3
+    mov.w @(18,r4),r0
+    float fpul,fr3
+    add r8,r3
+    fmov.s @r3+,fr8
+    swap.b r0,r0
+    and r5,r0
+    add #1,r0
+    fmov.s @r3,fr9
+    lds r0,fpul
+    mov r4,r0
+    float fpul,fr15
+    add #36,r0
+    pref @r0
+    add #32,r0
+    fmul fr15,fr8
+    pref @r0
+    fmul fr15,fr9
+    mov.b @r1+,r0
+    fmac fr0,fr11,fr8
+    shld r9,r0
+    mov.b @r1+,r10
+    add r8,r0
+    fmov.s @r0+,fr4
+    shld r9,r10
+    mov.b @r1+,r3
+    add r8,r10
+    fmul fr3,fr4
+    fmov.s @r0,fr5
+    shld r9,r3
+    add r8,r3
+    fmac fr0,fr7,fr4
+    fmov fr14,fr0
+    fmul fr3,fr5
+    fmac fr0,fr10,fr8
+    fmac fr0,fr6,fr4
+    fmov fr2,fr0
+    fmac fr0,fr8,fr9
+    fmov.s @r10+,fr6
+    fmac fr0,fr4,fr5
+    fmov fr14,fr0
+    ftrc fr4,fpul
+    fmac fr0,fr11,fr9
+    sts fpul,r11
+    fmac fr0,fr7,fr5
+    fmul fr3,fr6
+    fmov fr2,fr0
+    fmov.s @r10,fr7
+    ftrc fr5,fpul
+    sts fpul,r12
+    fmac fr0,fr5,fr6
+    ftrc fr8,fpul
+    sts fpul,r13
+    fmul fr3,fr7
+    ftrc fr9,fpul
+    sts fpul,r14
+    swap.w r12,r12
+    xtrct r12,r11
+    mov r11,r0
+    movca.l r0,@r6
+    swap.w r14,r14
+    xtrct r14,r13
+    mov r13,r0
+    movca.l r0,@r7
+    mov.b @r2+,r0
+    shld r9,r0
+    mov.b @r2+,r10
+    add r8,r0
+    fmov.s @r0+,fr10
+    shld r9,r10
+    add r8,r10
+    fmul fr15,fr10
+    fmov.s @r0,fr11
+    mov.b @r1+,r0
+    fmac fr0,fr9,fr10
+    fmov fr14,fr0
+    fmul fr15,fr11
+    fmac fr0,fr4,fr6
+    shld r9,r0
+    fmac fr0,fr8,fr10
+    fmov.s @r3+,fr4
+    fmov fr2,fr0
+    add r8,r0
+    fmac fr0,fr6,fr7
+    fmov.s @r10+,fr8
+    fmac fr0,fr10,fr11
+    fmov fr14,fr0
+    fmul fr3,fr4
+    fmac fr0,fr5,fr7
+    fmac fr0,fr9,fr11
+    fmov.s @r3,fr5
+    fmul fr15,fr8
+    fmov fr2,fr0
+    fmac fr0,fr7,fr4
+    fmov.s @r10,fr9
+    fmul fr3,fr5
+    mov.b @r2+,r3
+    fmac fr0,fr11,fr8
+    mov.b @r1+,r10
+    fmov fr14,fr0
+    fmul fr15,fr9
+    fmac fr0,fr6,fr4
+    shld r9,r3
+    fmac fr0,fr10,fr8
+    add r8,r3
+    fmov fr2,fr0
+    ftrc fr6,fpul
+    fmac fr0,fr4,fr5
+    fmov.s @r0+,fr6
+    sts fpul,r11
+    fmac fr0,fr8,fr9
+    ftrc fr7,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr7,fr5
+    ftrc fr10,fpul
+    fmov.s @r0,fr7
+    fmov.s @r3+,fr10
+    fmul fr3,fr6
+    fmac fr0,fr11,fr9
+    sts fpul,r13
+    fmov fr2,fr0
+    ftrc fr11,fpul
+    fmul fr15,fr10
+    fmov.s @r3,fr11
+    fmac fr0,fr5,fr6
+    mov.b @r2+,r0
+    fmul fr3,fr7
+    shld r9,r10
+    fmac fr0,fr9,fr10
+    swap.w r12,r12
+    fmov fr14,fr0
+    fmul fr15,fr11
+    fmac fr0,fr4,fr6
+    add r8,r10
+    fmac fr0,fr8,fr10
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r0
+    sts fpul,r14
+    fmac fr0,fr6,fr7
+    ftrc fr4,fpul
+    mov.l r11,@(4,r6)
+    fmov.s @r10+,fr4
+    add r8,r0
+    sts fpul,r11
+    fmac fr0,fr10,fr11
+    ftrc fr5,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr5,fr7
+    ftrc fr8,fpul
+    swap.w r14,r14
+    fmov.s @r0+,fr8
+    fmul fr3,fr4
+    fmac fr0,fr9,fr11
+    fmov.s @r10,fr5
+    fmov fr2,fr0
+    xtrct r14,r13
+    fmul fr15,fr8
+    mov.b @r1+,r3
+    fmac fr0,fr7,fr4
+    mov.l r13,@(4,r7)
+    sts fpul,r13
+    fmul fr3,fr5
+    ftrc fr9,fpul
+    mov.b @r2+,r10
+    fmov.s @r0,fr9
+    fmac fr0,fr11,fr8
+    fmov fr14,fr0
+    shld r9,r3
+    fmac fr0,fr6,fr4
+    swap.w r12,r12
+    fmul fr15,fr9
+    add r8,r3
+    fmac fr0,fr10,fr8
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r10
+    sts fpul,r14
+    fmac fr0,fr4,fr5
+    ftrc fr6,fpul
+    mov.l r11,@(8,r6)
+    fmov.s @r3+,fr6
+    add r8,r10
+    sts fpul,r11
+    fmac fr0,fr8,fr9
+    ftrc fr7,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr7,fr5
+    ftrc fr10,fpul
+    swap.w r14,r14
+    fmov.s @r10+,fr10
+    fmul fr3,fr6
+    fmac fr0,fr11,fr9
+    fmov.s @r3,fr7
+    fmov fr2,fr0
+    xtrct r14,r13
+    fmul fr15,fr10
+    mov.b @r1+,r0
+    fmac fr0,fr5,fr6
+    mov.l r13,@(8,r7)
+    sts fpul,r13
+    fmul fr3,fr7
+    ftrc fr11,fpul
+    mov.b @r2+,r3
+    fmov.s @r10,fr11
+    fmac fr0,fr9,fr10
+    fmov fr14,fr0
+    shld r9,r0
+    fmac fr0,fr4,fr6
+    swap.w r12,r12
+    fmul fr15,fr11
+    add r8,r0
+    fmac fr0,fr8,fr10
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r3
+    sts fpul,r14
+    fmac fr0,fr6,fr7
+    ftrc fr4,fpul
+    mov.l r11,@(12,r6)
+    fmov.s @r0+,fr4
+    add r8,r3
+    sts fpul,r11
+    fmac fr0,fr10,fr11
+    ftrc fr5,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr5,fr7
+    ftrc fr8,fpul
+    swap.w r14,r14
+    fmov.s @r3+,fr8
+    fmul fr3,fr4
+    fmac fr0,fr9,fr11
+    fmov.s @r0,fr5
+    fmov fr2,fr0
+    xtrct r14,r13
+    fmul fr15,fr8
+    mov.b @r1+,r10
+    fmac fr0,fr7,fr4
+    mov.l r13,@(12,r7)
+    sts fpul,r13
+    fmul fr3,fr5
+    ftrc fr9,fpul
+    mov.b @r2+,r0
+    fmov.s @r3,fr9
+    fmac fr0,fr11,fr8
+    fmov fr14,fr0
+    shld r9,r10
+    fmac fr0,fr6,fr4
+    swap.w r12,r12
+    fmul fr15,fr9
+    add r8,r10
+    fmac fr0,fr10,fr8
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r0
+    sts fpul,r14
+    fmac fr0,fr4,fr5
+    ftrc fr6,fpul
+    mov.l r11,@(16,r6)
+    fmov.s @r10+,fr6
+    add r8,r0
+    sts fpul,r11
+    fmac fr0,fr8,fr9
+    ftrc fr7,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr7,fr5
+    ftrc fr10,fpul
+    swap.w r14,r14
+    fmov.s @r0+,fr10
+    fmul fr3,fr6
+    fmac fr0,fr11,fr9
+    fmov.s @r10,fr7
+    fmov fr2,fr0
+    xtrct r14,r13
+    fmul fr15,fr10
+    mov.b @r1+,r3
+    fmac fr0,fr5,fr6
+    mov.l r13,@(16,r7)
+    sts fpul,r13
+    fmul fr3,fr7
+    ftrc fr11,fpul
+    mov.b @r2+,r10
+    fmov.s @r0,fr11
+    fmac fr0,fr9,fr10
+    fmov fr14,fr0
+    shld r9,r3
+    fmac fr0,fr4,fr6
+    swap.w r12,r12
+    fmul fr15,fr11
+    add r8,r3
+    fmac fr0,fr8,fr10
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r10
+    sts fpul,r14
+    fmac fr0,fr6,fr7
+    ftrc fr4,fpul
+    mov.l r11,@(20,r6)
+    fmov.s @r3+,fr4
+    add r8,r10
+    sts fpul,r11
+    fmac fr0,fr10,fr11
+    ftrc fr5,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr5,fr7
+    ftrc fr8,fpul
+    swap.w r14,r14
+    fmov.s @r10+,fr8
+    fmul fr3,fr4
+    xtrct r14,r13
+    fmac fr0,fr9,fr11
+    fmov fr2,fr0
+    swap.w r12,r12
+    fmul fr15,fr8
+    mov.l r13,@(20,r7)
+    sts fpul,r13
+    fmac fr0,fr7,fr4
+    ftrc fr9,fpul
+    fmov.s @r3,fr5
+    sts fpul,r14
+    fmac fr0,fr11,fr8
+    fmov.s @r10,fr9
+    xtrct r12,r11
+    fmov fr14,fr0
+    fmul fr3,fr5
+    fmac fr0,fr6,fr4
+    mov.l r11,@(24,r6)
+    ftrc fr6,fpul
+    swap.w r14,r14
+    sts fpul,r11
+    fmul fr15,fr9
+    ftrc fr7,fpul
+    xtrct r14,r13
+    fmac fr0,fr10,fr8
+    sts fpul,r12
+    fmov fr2,fr0
+    ftrc fr10,fpul
+    fmac fr0,fr4,fr5
+    mov.l r13,@(24,r7)
+    sts fpul,r13
+    fmac fr0,fr8,fr9
+    ftrc fr11,fpul
+    fmov fr14,fr0
+    sts fpul,r14
+    fmac fr0,fr7,fr5
+    swap.w r12,r12
+    fmac fr0,fr11,fr9
+    xtrct r12,r11
+    ftrc fr4,fpul
+    mov.l r11,@(28,r6)
+    swap.w r14,r14
+    sts fpul,r11
+    ftrc fr5,fpul
+    xtrct r14,r13
+    sts fpul,r12
+    add #32,r6
+    ftrc fr8,fpul
+    mov.l r13,@(28,r7)
+    sts fpul,r13
+    add #32,r7
+    ftrc fr9,fpul
+    mov.b @r2+,r3
+    sts fpul,r14
+    swap.w r12,r12
+    xtrct r12,r11
+    fmov fr2,fr0
+    mov r11,r0
+    shld r9,r3
+    movca.l r0,@r6
+    add r8,r3
+    swap.w r14,r14
+    fmov.s @r3+,fr10
+    xtrct r14,r13
+    mov r13,r0
+    movca.l r0,@r7
+    fmul fr15,fr10
+    mov.b @r1+,r0
+    fmov.s @r3,fr11
+    fmac fr0,fr9,fr10
+    shld r9,r0
+    mov.b @r1+,r10
+    add r8,r0
+    fmul fr15,fr11
+    fmov.s @r0+,fr6
+    shld r9,r10
+    mov.b @r1+,r3
+    add r8,r10
+    fmul fr3,fr6
+    fmov.s @r0,fr7
+    mov.b @r2+,r0
+    shld r9,r3
+    add r8,r3
+    fmac fr0,fr5,fr6
+    fmov fr14,fr0
+    fmul fr3,fr7
+    fmac fr0,fr8,fr10
+    shld r9,r0
+    fmac fr0,fr4,fr6
+    add r8,r0
+    fmov fr2,fr0
+    fmov.s @r10+,fr4
+    fmac fr0,fr10,fr11
+    fmac fr0,fr6,fr7
+    fmov.s @r0+,fr8
+    fmov fr14,fr0
+    ftrc fr6,fpul
+    fmul fr3,fr4
+    sts fpul,r11
+    fmac fr0,fr5,fr7
+    fmac fr0,fr9,fr11
+    fmov.s @r10,fr5
+    fmul fr15,fr8
+    fmov fr2,fr0
+    fmac fr0,fr7,fr4
+    fmov.s @r0,fr9
+    fmul fr3,fr5
+    mov.b @r2+,r10
+    fmac fr0,fr11,fr8
+    mov.b @r1+,r0
+    fmov fr14,fr0
+    fmul fr15,fr9
+    fmac fr0,fr6,fr4
+    shld r9,r10
+    fmac fr0,fr10,fr8
+    fmov.s @r3+,fr6
+    fmov fr2,fr0
+    ftrc fr7,fpul
+    fmac fr0,fr4,fr5
+    add r8,r10
+    sts fpul,r12
+    fmac fr0,fr8,fr9
+    ftrc fr10,fpul
+    fmov fr14,fr0
+    fmov.s @r10+,fr10
+    fmac fr0,fr7,fr5
+    fmul fr3,fr6
+    fmov.s @r3,fr7
+    fmac fr0,fr11,fr9
+    sts fpul,r13
+    fmul fr15,fr10
+    fmov fr2,fr0
+    fmac fr0,fr5,fr6
+    mov.b @r2+,r3
+    ftrc fr11,fpul
+    shld r9,r0
+    fmov.s @r10,fr11
+    fmac fr0,fr9,fr10
+    fmov fr14,fr0
+    fmul fr3,fr7
+    fmac fr0,fr4,fr6
+    swap.w r12,r12
+    fmul fr15,fr11
+    add r8,r0
+    fmac fr0,fr8,fr10
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r3
+    sts fpul,r14
+    fmac fr0,fr6,fr7
+    ftrc fr4,fpul
+    mov.l r11,@(4,r6)
+    fmov.s @r0+,fr4
+    add r8,r3
+    sts fpul,r11
+    fmac fr0,fr10,fr11
+    ftrc fr5,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr5,fr7
+    ftrc fr8,fpul
+    swap.w r14,r14
+    fmov.s @r3+,fr8
+    fmul fr3,fr4
+    fmac fr0,fr9,fr11
+    fmov.s @r0,fr5
+    fmov fr2,fr0
+    xtrct r14,r13
+    fmul fr15,fr8
+    mov.b @r1+,r10
+    fmac fr0,fr7,fr4
+    mov.l r13,@(4,r7)
+    sts fpul,r13
+    fmul fr3,fr5
+    ftrc fr9,fpul
+    mov.b @r2+,r0
+    fmov.s @r3,fr9
+    fmac fr0,fr11,fr8
+    fmov fr14,fr0
+    shld r9,r10
+    fmac fr0,fr6,fr4
+    swap.w r12,r12
+    fmul fr15,fr9
+    add r8,r10
+    fmac fr0,fr10,fr8
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r0
+    sts fpul,r14
+    fmac fr0,fr4,fr5
+    ftrc fr6,fpul
+    mov.l r11,@(8,r6)
+    fmov.s @r10+,fr6
+    add r8,r0
+    sts fpul,r11
+    fmac fr0,fr8,fr9
+    ftrc fr7,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr7,fr5
+    ftrc fr10,fpul
+    swap.w r14,r14
+    fmov.s @r0+,fr10
+    fmul fr3,fr6
+    fmac fr0,fr11,fr9
+    fmov.s @r10,fr7
+    fmov fr2,fr0
+    xtrct r14,r13
+    fmul fr15,fr10
+    mov.b @r1+,r3
+    fmac fr0,fr5,fr6
+    mov.l r13,@(8,r7)
+    sts fpul,r13
+    fmul fr3,fr7
+    ftrc fr11,fpul
+    mov.b @r2+,r10
+    fmov.s @r0,fr11
+    fmac fr0,fr9,fr10
+    fmov fr14,fr0
+    shld r9,r3
+    fmac fr0,fr4,fr6
+    swap.w r12,r12
+    fmul fr15,fr11
+    add r8,r3
+    fmac fr0,fr8,fr10
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r10
+    sts fpul,r14
+    fmac fr0,fr6,fr7
+    ftrc fr4,fpul
+    mov.l r11,@(12,r6)
+    fmov.s @r3+,fr4
+    add r8,r10
+    sts fpul,r11
+    fmac fr0,fr10,fr11
+    ftrc fr5,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr5,fr7
+    ftrc fr8,fpul
+    swap.w r14,r14
+    fmov.s @r10+,fr8
+    fmul fr3,fr4
+    fmac fr0,fr9,fr11
+    fmov.s @r3,fr5
+    fmov fr2,fr0
+    xtrct r14,r13
+    fmul fr15,fr8
+    mov.b @r1+,r0
+    fmac fr0,fr7,fr4
+    mov.l r13,@(12,r7)
+    sts fpul,r13
+    fmul fr3,fr5
+    ftrc fr9,fpul
+    mov.b @r2+,r3
+    fmov.s @r10,fr9
+    fmac fr0,fr11,fr8
+    fmov fr14,fr0
+    shld r9,r0
+    fmac fr0,fr6,fr4
+    swap.w r12,r12
+    fmul fr15,fr9
+    add r8,r0
+    fmac fr0,fr10,fr8
+    xtrct r12,r11
+    fmov fr2,fr0
+    shld r9,r3
+    sts fpul,r14
+    fmac fr0,fr4,fr5
+    ftrc fr6,fpul
+    mov.l r11,@(16,r6)
+    fmov.s @r0+,fr6
+    add r8,r3
+    sts fpul,r11
+    fmac fr0,fr8,fr9
+    ftrc fr7,fpul
+    fmov fr14,fr0
+    sts fpul,r12
+    fmac fr0,fr7,fr5
+    ftrc fr10,fpul
+    swap.w r14,r14
+    fmov.s @r3+,fr10
+    fmul fr3,fr6
+    xtrct r14,r13
+    fmac fr0,fr11,fr9
+    fmov fr2,fr0
+    swap.w r12,r12
+    fmul fr15,fr10
+    mov.l r13,@(16,r7)
+    sts fpul,r13
+    fmac fr0,fr5,fr6
+    ftrc fr11,fpul
+    fmov.s @r0,fr7
+    sts fpul,r14
+    fmac fr0,fr9,fr10
+    fmov.s @r3,fr11
+    xtrct r12,r11
+    fmov fr14,fr0
+    fmul fr3,fr7
+    fmac fr0,fr4,fr6
+    mov.l r11,@(20,r6)
+    ftrc fr4,fpul
+    swap.w r14,r14
+    sts fpul,r11
+    fmul fr15,fr11
+    ftrc fr5,fpul
+    xtrct r14,r13
+    fmac fr0,fr8,fr10
+    sts fpul,r12
+    fmov fr2,fr0
+    ftrc fr8,fpul
+    fmac fr0,fr6,fr7
+    mov.l r13,@(20,r7)
+    sts fpul,r13
+    fmac fr0,fr10,fr11
+    ftrc fr9,fpul
+    fmov fr14,fr0
+    sts fpul,r14
+    fmac fr0,fr5,fr7
+    swap.w r12,r12
+    fmac fr0,fr9,fr11
+    xtrct r12,r11
+    ftrc fr6,fpul
+    mov.l r11,@(24,r6)
+    swap.w r14,r14
+    sts fpul,r11
+    ftrc fr7,fpul
+    xtrct r14,r13
+    sts fpul,r12
+    ftrc fr10,fpul
+    mov.l r13,@(24,r7)
+    sts fpul,r13
+    ftrc fr11,fpul
+    sts fpul,r14
+    swap.w r12,r12
+    xtrct r12,r11
+    mov.l r11,@(28,r6)
+    swap.w r14,r14
+    xtrct r14,r13
+    mov.l r13,@(28,r7)
+    add     #32,r6
+    add     #32,r7
+    mov.l   @r15,r0
+    add     #36,r4
+    dt      r0
+    bt/s    .Ldone_afx_adx_sh4_stereo
+    mov.l   r0,@r15
+    bra     .Lpair_afx_adx_sh4_stereo
+    nop
+.Ldone_afx_adx_sh4_stereo:
+    add     #4,r15
+    mov.l   @r15+,r1
+    fmov.s  fr7,@r1
+    add     #4,r1
+    fmov.s  fr6,@r1
+    add     #4,r1
+    fmov.s  fr11,@r1
+    add     #4,r1
+    fmov.s  fr10,@r1
+    fmov.s  @r15+,fr15
+    fmov.s  @r15+,fr14
+    mov.l   @r15+,r14
+    mov.l   @r15+,r13
+    mov.l   @r15+,r12
+    mov.l   @r15+,r11
+    mov.l   @r15+,r10
+    mov.l   @r15+,r9
+    rts
+    mov.l   @r15+,r8
+    .size _afx_adx_sh4_stereo, . - _afx_adx_sh4_stereo
+
+! void afx_adx_sh4_mono(const void *data, int32_t blocks, int16_t *out,
+!                       float sums[4], int32_t stride)
+! Decodes blocks blocks of one channel, stride bytes apart, to out, which
+! starts on a multiple of 4. sums holds newer and older, then c0 and c1, and
+! takes the new sums back. The loop runs with FPSCR.SZ set, so a FMOV moves 8
+! bytes: one load takes both codes' steps.
+    .section .text.afx_adx_sh4_mono, "ax", %progbits
+    .globl _afx_adx_sh4_mono
+    .type _afx_adx_sh4_mono, @function
+    .align 5
+_afx_adx_sh4_mono:
+    mov.l   @r15,r2         ! stride
+    mov.l   r8,@-r15
+    mov.l   r9,@-r15
+    mov.l   r10,@-r15
+    mov.l   r11,@-r15
+    mov.l   r13,@-r15
+    fmov.s  fr14,@-r15
+    mov     r7,r1
+    fmov.s  @r1+,fr7        ! newer
+    fmov.s  @r1+,fr6        ! older
+    fmov.s  @r1+,fr2        ! c0
+    fmov.s  @r1,fr14        ! c1
+    mov.l   .Lmono_mid,r8
+    mov     #3,r9
+    mov.w   .Lmono_mask,r10
+    tst     r5,r5
+    bt      .Lmono_done
+    fschg
+.Lmono_blk:
+    mov.w   @r4,r0
+    swap.b  r0,r0
+    and     r10,r0
+    add     #1,r0
+    lds     r0,fpul
+    float   fpul,fr3
+    mov     r4,r1
+    add     #2,r1
+    mov     #8,r3
+.Lmono_loop:
+    mov.b   @r1+,r0
+    shld    r9,r0
+    fmov    @(r0,r8),dr4
+    mov.b   @r1+,r0
+    shld    r9,r0
+    fmov    @(r0,r8),dr10   ! C, D codes staged in dr10
+    fmul    fr3,fr4
+    fmov    dr2,dr0
+    fmul    fr3,fr5
+    fmac    fr0,fr7,fr4     ! A += c0 * newer
+    fmov    dr14,dr0
+    fmul    fr3,fr10
+    fmac    fr0,fr6,fr4     ! A += c1 * older
+    fmov    dr2,dr0
+    fmul    fr3,fr11
+    fmac    fr0,fr4,fr5     ! B += c0 * A
+    fmov    dr14,dr0
+    ftrc    fr4,fpul
+    fmac    fr0,fr7,fr5     ! B += c1 * newer
+    sts     fpul,r11
+    fmov    dr10,dr6        ! C, D accumulators take q*s
+    fmov    dr2,dr0
+    fmac    fr0,fr5,fr6     ! C += c0 * B
+    ftrc    fr5,fpul
+    fmov    dr14,dr0
+    sts     fpul,r13
+    fmac    fr0,fr4,fr6     ! C += c1 * A
+    swap.w  r13,r13
+    fmov    dr2,dr0
+    xtrct   r13,r11
+    mov.l   r11,@r6
+    fmac    fr0,fr6,fr7     ! D += c0 * C
+    fmov    dr14,dr0
+    ftrc    fr6,fpul
+    fmac    fr0,fr5,fr7     ! D += c1 * B
+    sts     fpul,r11
+    ftrc    fr7,fpul
+    sts     fpul,r13
+    swap.w  r13,r13
+    xtrct   r13,r11
+    mov.l   r11,@(4,r6)
+    dt      r3
+    bf/s    .Lmono_loop
+    add     #8,r6
+    dt      r5
+    bf/s    .Lmono_blk
+    add     r2,r4
+    fschg
+.Lmono_done:
+    fmov.s  fr7,@r7
+    add     #4,r7
+    fmov.s  fr6,@r7
+    fmov.s  @r15+,fr14
+    mov.l   @r15+,r13
+    mov.l   @r15+,r11
+    mov.l   @r15+,r10
+    mov.l   @r15+,r9
+    rts
+    mov.l   @r15+,r8
+.Lmono_mask:
+    .word   0x1fff
+    .align 2
+.Lmono_mid:
+    .long   _afx_adx_sh4_steps+1024
+    .size _afx_adx_sh4_mono, . - _afx_adx_sh4_mono
