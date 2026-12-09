@@ -192,6 +192,13 @@ void scene_asset_freed(uint32_t address);
 /* A loaded scene's DSP ring of at least bytes, or zero. */
 uint32_t scene_ring(uint32_t bytes);
 
+/* Set by stream.c when a stream is first opened; null in a program without
+ * streams. Whether a stream's batch owns the sound DMA channel; an upload's
+ * transfer ended, so a waiting stream may take the channel; forget every stream. */
+extern bool (*g_stream_dma_active)(void);
+extern void (*g_stream_dma_kick)(void);
+extern void (*g_streams_reset)(void);
+
 void upload_dma_wait(void);
 void upload_dma_complete(void *ignored);
 void *upload_image_alloc(uint32_t size);
