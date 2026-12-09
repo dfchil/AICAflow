@@ -1,7 +1,7 @@
 /* The AICAflow splash screen on its own: a plain KOS program that starts
  * AICAflow, runs the splash from driver/splash and returns. START or A skips
- * it. The program starts no PVR, so the splash starts its own in 24-bit
- * colour; a program with more to show calls pvr_init after it. */
+ * it. The program starts no PVR, so the splash starts its own; a program
+ * with more to show calls pvr_init after it. */
 #include <aicaflow/host.h>
 #include <aicaflow/splash.h>
 
