@@ -22,9 +22,13 @@ the commit history.
   the same picture and sound as before, a skip fading out in 0.5 s, and the
   logo held until a loader thread was ready at 9 s.
   Called before the program starts the PVR, `afx_splash_run()` starts its own
-  in 24-bit colour (a 32-bit framebuffer) and shuts it down again, the
-  program's pixel mode set back, so its background, fades and edges are free
-  of 16-bit dither; with the PVR running it draws in the program's mode.
+  in the program's video mode and shuts it down again; it never changes the
+  colour depth. `.background` picks the background colour (0xRRGGBB): the
+  screen, the fog and what the logo fades from, with the strokes' opacity
+  blended over it at run time. The default, `AFX_SPLASH_NAVY` (0x181c30), and
+  the logo's solid colours are ones RGB565 holds exactly, so they show no
+  dither in 16-bit modes; checked on hardware, where the old 0x141a2e
+  dithered between three pixel values.
 - `<aicaflow/pan.h>`: `afx_pan_steps()` turns a pan position into signed
   DIPAN steps by the equal-power law that libultra and most mixers use,
   without floating point; `afx_dipan_add()` moves a DIPAN value by steps. A

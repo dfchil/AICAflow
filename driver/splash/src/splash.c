@@ -58,6 +58,7 @@ typedef struct {
   float flow_ended;   /* on the clock, when the flow was first seen ended, or < 0 */
   splash_view_t view;
   int32_t fade_q; /* 0 = all background colour, 256 = full colour */
+  uint32_t bg;    /* the background, 0xRRGGBB */
   float cx, cy;   /* the screen's centre in pixels */
   float width_px; /* the logo's width at zoom 1 */
   float xscale;   /* 2 with FSAA, which renders twice as wide, else 1 */
@@ -70,17 +71,22 @@ static splash_state_t s;
  * every layer. */
 static inline float depth_z(uint16_t depth) { return s.view.zoom * (1.0f + 0.001f * (float)depth); }
 
-/* The colours are already blended over the background, so fading is a
- * blend back towards it. */
-static inline uint32_t faded(uint32_t rgb) {
+/* A frame's colour carries the stroke's opacity as alpha. It is blended over
+ * the background here, and the fade is a further blend towards the
+ * background: both in one weight, 0 to 256. The result is opaque RGB. */
+static inline uint32_t faded(uint32_t argb) {
+  const uint32_t a = argb >> 24;
+  const int32_t q = (int32_t)(((a + (a >> 7)) * (uint32_t)s.fade_q) >> 8);
   uint32_t out = 0;
   for (int shift = 0; shift <= 16; shift += 8) {
-    const int32_t bg = (int32_t)((AICAFLOW_BG >> shift) & 0xffu);
-    const int32_t c = (int32_t)((rgb >> shift) & 0xffu);
-    out |= (uint32_t)(bg + (((c - bg) * s.fade_q) >> 8)) << shift;
+    const int32_t bg = (int32_t)((s.bg >> shift) & 0xffu);
+    const int32_t c = (int32_t)((argb >> shift) & 0xffu);
+    out |= (uint32_t)(bg + (((c - bg) * q) >> 8)) << shift;
   }
   return out;
 }
+
+static inline float channel(uint32_t rgb, int shift) { return (float)((rgb >> shift) & 0xffu) / 255.0f; }
 
 static inline float px_per_unit(void) { return s.view.zoom * (s.width_px / AICAFLOW_VIEW_W); }
 
@@ -219,8 +225,7 @@ static void fog_setup(void) {
     const float z = ldexpf(1.0f + (float)(k & 15) / 16.0f, k >> 4) / FOG_DENSITY;
     table[k] = splash_clamp((1.0f / z - FOG_START_W) / (FOG_END_W - FOG_START_W), 0.0f, 1.0f);
   }
-  pvr_fog_table_color(1.0f, (float)((AICAFLOW_BG >> 16) & 0xffu) / 255.0f,
-                      (float)((AICAFLOW_BG >> 8) & 0xffu) / 255.0f, (float)(AICAFLOW_BG & 0xffu) / 255.0f);
+  pvr_fog_table_color(1.0f, channel(s.bg, 16), channel(s.bg, 8), channel(s.bg, 0));
   pvr_fog_far_depth(FOG_DENSITY);
   pvr_fog_table_custom(table);
 }
@@ -233,7 +238,7 @@ static void compile_header(pvr_poly_hdr_t *hdr, pvr_list_t list) {
   pvr_poly_compile(hdr, &cxt);
 }
 
-uint32_t afx_splash_background(void) { return AICAFLOW_BG; }
+uint32_t afx_splash_background(void) { return s.bg; }
 
 /* The PVR's own FSAA bit, the one that makes it scale x down: read from the
  * hardware, so the splash draws as the PVR scales whatever set it. */
@@ -259,6 +264,7 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   s.cy = (float)vid_mode->height * 0.5f;
   s.width_px = (float)vid_mode->width * SPLASH_WIDTH_FRACTION;
   s.xscale = fsaa_xscale();
+  s.bg = options->background & 0xffffffu;
   fog_setup();
   compile_header(&s.core_hdr, PVR_LIST_OP_POLY);
   compile_header(&s.feather_hdr, PVR_LIST_TR_POLY);
@@ -370,46 +376,33 @@ static bool skip_pressed(uint32_t *held) {
   return pressed;
 }
 
-/* The splash's own PVR, in 24-bit colour: what it draws needs only the
- * opaque and translucent lists, and its edges carry their own anti-aliasing. */
+/* The splash's own PVR, in the program's video mode, colour depth and all:
+ * what it draws needs only the opaque and translucent lists, and its edges
+ * carry their own anti-aliasing. */
 static const pvr_init_params_t own_pvr_params = {
     .opb_sizes = {PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_0},
     .vertex_buf_size = 512 * 1024,
     .opb_overflow_count = 3,
 };
 
-typedef struct {
-  bool own;       /* the splash started the PVR in its own mode */
-  int display;    /* vid_set_mode's mode, to set back */
-  vid_pixel_mode_t pm;
-} saved_video_t;
-
-/* Starts the PVR in 24-bit colour if the program has not started it. A
- * display mode vid_set_mode cannot name again is left alone. */
-static saved_video_t own_pvr(void) {
-  saved_video_t saved = {0};
+/* Starts the PVR if the program has not. Returns whether it did. */
+static bool own_pvr(uint32_t bg) {
   pvr_stats_t stats;
-  const int generic = vid_mode->generic;
-  if (pvr_get_stats(&stats) == 0 || generic < DM_GENERIC_FIRST || generic > DM_GENERIC_LAST) {
-    return saved;
+  if (pvr_get_stats(&stats) == 0) {
+    return false;
   }
-  saved.own = true;
-  saved.display = generic | (vid_mode->fb_count > 1 ? DM_MULTIBUFFER : 0);
-  saved.pm = vid_mode->pm;
-  vid_set_mode(saved.display, PM_RGB0888);
-  vid_clear((AICAFLOW_BG >> 16) & 0xffu, (AICAFLOW_BG >> 8) & 0xffu, AICAFLOW_BG & 0xffu);
+  vid_clear((bg >> 16) & 0xffu, (bg >> 8) & 0xffu, bg & 0xffu);
   pvr_init(&own_pvr_params);
-  return saved;
+  return true;
 }
 
-/* Shuts the splash's PVR down and sets the program's pixel mode back. */
-static void give_back_pvr(const saved_video_t *saved) {
-  if (!saved->own) {
+/* Shuts the splash's own PVR down again, the screen left on the background. */
+static void give_back_pvr(bool own, uint32_t bg) {
+  if (!own) {
     return;
   }
   pvr_shutdown();
-  vid_set_mode(saved->display, saved->pm);
-  vid_clear((AICAFLOW_BG >> 16) & 0xffu, (AICAFLOW_BG >> 8) & 0xffu, AICAFLOW_BG & 0xffu);
+  vid_clear((bg >> 16) & 0xffu, (bg >> 8) & 0xffu, bg & 0xffu);
 }
 
 int afx_splash_run(const afx_splash_options_t *options) {
@@ -417,10 +410,10 @@ int afx_splash_run(const afx_splash_options_t *options) {
   if (!options) {
     options = &defaults;
   }
-  const saved_video_t saved = own_pvr();
+  const uint32_t bg = options->background & 0xffffffu;
+  const bool own = own_pvr(bg);
   const int result = afx_splash_begin(options);
-  pvr_set_bg_color((float)((AICAFLOW_BG >> 16) & 0xffu) / 255.0f, (float)((AICAFLOW_BG >> 8) & 0xffu) / 255.0f,
-                   (float)(AICAFLOW_BG & 0xffu) / 255.0f);
+  pvr_set_bg_color(channel(bg, 16), channel(bg, 8), channel(bg, 0));
   uint32_t held = 0;
   (void)skip_pressed(&held); /* a button already down does not skip */
   uint64_t last = timer_us_gettime64();
@@ -443,6 +436,6 @@ int afx_splash_run(const afx_splash_options_t *options) {
     last = now;
   }
   afx_splash_end();
-  give_back_pvr(&saved);
+  give_back_pvr(own, bg);
   return result;
 }
