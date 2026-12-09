@@ -7,7 +7,8 @@ INCLUDES := -Iinclude -I../include -I../format/include
 # the other mode is never picked up.
 FLOW_OBJ := build/flow.validate$(AFX_VALIDATE_ASSETS).o
 HOST_OBJS := build/allocator.o build/dma.o build/instance.o build/ipc.o build/dsp_scene.o build/scene.o build/stream.o
-OBJS := $(HOST_OBJS) $(FLOW_OBJ) build/dsp.o build/dsp_prefabs.o build/bank.o build/codec.o build/firmware.o
+OBJS := $(HOST_OBJS) $(FLOW_OBJ) build/dsp.o build/dsp_prefabs.o build/bank.o build/codec.o build/firmware.o \
+	build/adx.o build/adx_decode.o build/adx_sh4.o
 LIB := libaicaflow_host.a
 
 all: $(LIB)
@@ -45,6 +46,16 @@ build/bank.o: src/bank.c include/aicaflow/bank.h include/aicaflow/host.h ../form
 build/codec.o: ../format/src/codec.c ../format/include/aicaflow/codec.h ../include/aicaflow/protocol.h
 	@mkdir -p build
 	$(KOS_WRAPPER) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+# ADX's decoding: the header and coefficients, the sums in C, and the SH-4's
+# assembly, which a program links only by calling <aicaflow/adx.h>.
+build/adx.o build/adx_decode.o: build/%.o: src/%.c include/aicaflow/adx.h
+	@mkdir -p build
+	$(KOS_WRAPPER) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+build/adx_sh4.o: src/adx_sh4.s
+	@mkdir -p build
+	$(KOS_WRAPPER) -c $< -o $@
 
 clean:
 	rm -f $(OBJS) build/flow.validate*.o $(LIB)

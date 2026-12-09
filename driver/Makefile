@@ -3,12 +3,13 @@ ifeq ($(origin CC),default)
 CC := clang
 endif
 CFLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
-smoke: build/test_protocol build/test_bank build/test_bank_trusted build/test_dsp build/test_pan build/afx_validate
+smoke: build/test_protocol build/test_bank build/test_bank_trusted build/test_dsp build/test_pan build/test_adx build/afx_validate
 	./build/test_protocol ../firmware/aicaflow.drv
 	./build/test_bank
 	./build/test_bank_trusted
 	./build/test_dsp
 	./build/test_pan
+	./build/test_adx
 
 check: smoke
 	$(MAKE) -C host check
@@ -36,6 +37,10 @@ build/test_dsp: tests/test_dsp.c sh4/src/dsp.c sh4/src/dsp_prefabs.c sh4/include
 build/test_pan: tests/test_pan.c include/aicaflow/pan.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -Iinclude tests/test_pan.c -lm -o $@
+
+build/test_adx: tests/test_adx.c sh4/src/adx.c sh4/src/adx_decode.c sh4/include/aicaflow/adx.h format/include/aicaflow/result.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -Ish4/include -Iformat/include tests/test_adx.c sh4/src/adx.c sh4/src/adx_decode.c -lm -o $@
 
 build/afx_validate: tools/afx_validate.c format/src/codec.c format/include/aicaflow/codec.h include/aicaflow/protocol.h
 	mkdir -p build
@@ -99,12 +104,19 @@ stream-check:
 	python3 tests/make_fixtures.py build
 	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/check_stream.c sh4/libaicaflow_host.a -o build/check_stream.elf
 
+# ADX's decoding on the console (tests/check_adx.c): the assembly beside the
+# C, for the same samples and sums, and the time each takes.
+adx-check:
+	$(MAKE) -C sh4
+	mkdir -p build
+	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/check_adx.c sh4/libaicaflow_host.a -lm -o build/check_adx.elf
+
 upload-bench:
 	$(MAKE) -C arm7
 	$(MAKE) -C sh4
 	mkdir -p build
 	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/bench_upload.c sh4/libaicaflow_host.a -o build/bench_upload.elf
 
-.PHONY: smoke check layout timer-check song-check commands-check banks-check scenes-check stream-check upload-bench
+.PHONY: smoke check layout timer-check song-check commands-check banks-check scenes-check stream-check adx-check upload-bench
 
 build/test_protocol build/test_bank build/test_bank_trusted build/test_dsp build/afx_validate: $(wildcard format/include/aicaflow/*.h) include/aicaflow/firmware.h

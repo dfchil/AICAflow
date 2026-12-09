@@ -7,6 +7,15 @@ the commit history.
 
 ### Added
 
+- ADX decoding, `<aicaflow/adx.h>`: CRI ADX's header, its predictor's
+  coefficients and its blocks decoded to planar PCM16, the form
+  `afx_stream_write()` takes. It opens no file; the program hands blocks
+  over. On the SH-4 the decoding runs in assembly (`driver/sh4/src/adx_sh4.s`)
+  where the data and outputs are aligned for it, and in C otherwise, to the
+  same samples. A program that opens no ADX file links none of it. Checked on
+  the host (`driver/tests/test_adx.c`) and, assembly beside C, in an SH-4
+  instruction model; `make -C driver adx-check` builds the console check,
+  which has not been run on hardware yet (docs/adx.md).
 - The splash screen as a library, `driver/splash` (`libaicaflow_splash.a`,
   `<aicaflow/splash.h>`), for any KOS program that uses AICAflow.
   `afx_splash_run()` plays it, skippable with START or A; `afx_splash_begin()`,

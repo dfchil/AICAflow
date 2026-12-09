@@ -48,6 +48,9 @@ out), measured from activation, a song restarts while its last instance stops,
 a paused song resumes at the position its status reports, and every runtime
 block is given back. The checks' fixtures come from
 `driver/tests/make_fixtures.py`.
+`make -C driver adx-check` builds `driver/build/check_adx.elf`, which prints
+`AFX_ADX PASS` when the SH-4's ADX decoding in assembly gives the samples and
+sums of the C beside it, and the time each took ([ADX decoding](adx.md)).
 `make -C driver commands-check` builds `driver/build/check_commands.elf`,
 which checks the command semantics on the console and prints `AFX_CMD PASS`:
 STOP right behind ACTIVATE, channels back at STOP with all 64 in use,
