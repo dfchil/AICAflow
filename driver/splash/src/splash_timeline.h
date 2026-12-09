@@ -1,6 +1,8 @@
 /* The splash's timeline: where the camera is, how faded and how far into the
- * fog the logo is, at each moment. The sound (tools/splash_sound.c) is timed
- * to it: its chord lands at 2.0 s, as the logo does. */
+ * fog the logo is, and whether the name is drawn, at each moment. The sound
+ * (tools/splash_sound.c) is timed to it: its pulse train ends as the camera
+ * reaches the chip, the A-C-A motif plays while it is close, and the chord
+ * lands at 2.0 s with the whole logo. */
 #ifndef SPLASH_TIMELINE_H
 #define SPLASH_TIMELINE_H
 
@@ -12,10 +14,16 @@
 
 /* At zoom 1 the logo is this much of the screen's width. */
 #define SPLASH_WIDTH_FRACTION (600.0f / 640.0f)
-/* The closest zoom; LOGO_MAX_PX_PER_UNIT in the Makefile must cover it. */
-#define SPLASH_MAX_ZOOM 1.04f
+/* The zoom at which the mark, the chip, is `fill` of the screen's height. */
+#define SPLASH_MARK_ZOOM(fill) ((fill) * 0.75f * AICAFLOW_VIEW_W / (SPLASH_WIDTH_FRACTION * AICAFLOW_MARK_H))
+/* The closest zooms, of the whole logo and of the mark alone. The Makefile's
+ * LOGO_MAX_PX_PER_UNIT and LOGO_MARK_MAX_PX_PER_UNIT must cover them. */
+#define SPLASH_MAX_ZOOM 1.06f
+#define SPLASH_MARK_MAX_ZOOM SPLASH_MARK_ZOOM(0.92f)
 #define LOGO_CX (AICAFLOW_VIEW_X + AICAFLOW_VIEW_W * 0.5f)
 #define LOGO_CY (AICAFLOW_VIEW_Y + AICAFLOW_VIEW_H * 0.5f)
+#define MARK_CX (AICAFLOW_MARK_X + AICAFLOW_MARK_W * 0.5f)
+#define MARK_CY (AICAFLOW_MARK_Y + AICAFLOW_MARK_H * 0.5f)
 #define SPLASH_PI 3.14159265358979f
 
 typedef struct {
@@ -29,15 +37,24 @@ typedef struct {
   splash_view_t from, to;
 } splash_move_t;
 
-/* Turn into place from a quarter turn counter-clockwise and further away,
- * landing with the fanfare's chord, then drift slightly closer while it
- * rings. Times in seconds. */
+/* The chip alone turns into place from a quarter turn counter-clockwise and
+ * far away, and comes close until it nearly fills the screen. The name
+ * appears while the camera is that close, out of sight to the right, and is
+ * there when the camera pulls back to the whole logo, landing with the
+ * fanfare's chord. It holds still while the chord rings, and drifts closer
+ * as it fades out (splash_fade_zoom). Times in seconds. */
 #define AT(zoom, degrees) {(zoom), (degrees) * (SPLASH_PI / 180.0f), LOGO_CX, LOGO_CY}
+#define AT_MARK(fill, degrees) {SPLASH_MARK_ZOOM(fill), (degrees) * (SPLASH_PI / 180.0f), MARK_CX, MARK_CY}
 static const splash_move_t splash_moves[] = {
-    {0.0f, 2.0f, AT(0.45f, -90.0f), AT(1.0f, 0.0f)},
-    {2.0f, 4.2f, AT(1.0f, 0.0f), AT(SPLASH_MAX_ZOOM, 0.0f)},
+    {0.0f, 1.2f, AT_MARK(0.13f, -90.0f), AT_MARK(0.88f, 0.0f)},
+    {1.2f, 1.5f, AT_MARK(0.88f, 0.0f), AT_MARK(0.92f, 0.0f)},
+    {1.5f, 2.0f, AT_MARK(0.92f, 0.0f), AT(1.0f, 0.0f)},
 };
 #undef AT
+#undef AT_MARK
+/* From here on the name is drawn too. The camera is close on the chip, so
+ * the name is past the screen's right edge. */
+#define NAME_FROM 1.35f
 /* A short fade from the background so the first frame does not pop; the
  * fog does the rest of the fade-in. */
 #define FADE_IN_END 0.3f
@@ -70,6 +87,11 @@ static inline float splash_fade(float t, float fade_out_start, float fade_out_en
   return 1.0f;
 }
 
+/* How much closer the logo is, `out` of the way through its fade-out (0 to
+ * 1): up to SPLASH_MAX_ZOOM, starting gently and speeding up as it fades, so
+ * it moves on as it goes. */
+static inline float splash_fade_zoom(float out) { return powf(SPLASH_MAX_ZOOM, out * out); }
+
 /* Ease in and out. */
 static inline float splash_ease(float u) {
   return u < 0.5f ? 4.0f * u * u * u : 1.0f - 4.0f * (1.0f - u) * (1.0f - u) * (1.0f - u);
@@ -87,11 +109,20 @@ static inline splash_view_t splash_view_at(float t) {
       continue;
     }
     const float e = splash_ease((t - m->t0) / (m->t1 - m->t0));
-    /* Zoom moves evenly on a log scale; the rest moves linearly. */
+    /* Zoom moves evenly on a log scale and the angle linearly. The focus
+     * moves so that one logo point stays still on the screen, as a camera
+     * pulling straight back would see it, when the angle does not change. */
     v.zoom = m->from.zoom * powf(m->to.zoom / m->from.zoom, e);
     v.angle = m->from.angle + (m->to.angle - m->from.angle) * e;
-    v.fx = m->from.fx + (m->to.fx - m->from.fx) * e;
-    v.fy = m->from.fy + (m->to.fy - m->from.fy) * e;
+    if (fabsf(m->to.zoom - m->from.zoom) > 1e-6f) {
+      const float k = m->from.zoom / (m->to.zoom - m->from.zoom);
+      const float px = m->to.fx + (m->to.fx - m->from.fx) * k, py = m->to.fy + (m->to.fy - m->from.fy) * k;
+      v.fx = px + (m->from.fx - px) * (m->from.zoom / v.zoom);
+      v.fy = py + (m->from.fy - py) * (m->from.zoom / v.zoom);
+    } else {
+      v.fx = m->from.fx + (m->to.fx - m->from.fx) * e;
+      v.fy = m->from.fy + (m->to.fy - m->from.fy) * e;
+    }
     break;
   }
   return v;

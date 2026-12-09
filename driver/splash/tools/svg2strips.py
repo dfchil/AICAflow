@@ -268,7 +268,20 @@ def build(svg_path, palette, px):
     walk(root, {"fill": "#000000"}, IDENT)
     return strokes, [float(v) for v in root.get("viewBox").split()]
 
-def emit(strokes, vb, name, px):
+def mark_strokes(strokes, right):
+    """How many strokes, from the first, make up the mark: they lie wholly left of x = right, and
+    all that do come before the rest. Also the mark's box (x, y, w, h), stroke widths included."""
+    left_of = [all(c[0] + r < right for c, n, side, col in fr) for r, depth, fr in strokes]
+    count = left_of.index(False) if False in left_of else len(left_of)
+    if count == 0 or any(left_of[count:]):
+        raise ValueError(f"the strokes left of x = {right} do not all come first")
+    x0 = min(c[0] - r for r, d, fr in strokes[:count] for c, *_ in fr)
+    y0 = min(c[1] - r for r, d, fr in strokes[:count] for c, *_ in fr)
+    x1 = max(c[0] + r for r, d, fr in strokes[:count] for c, *_ in fr)
+    y1 = max(c[1] + r for r, d, fr in strokes[:count] for c, *_ in fr)
+    return count, (x0, y0, x1 - x0, y1 - y0)
+
+def emit(strokes, vb, name, px, mark_px, mark):
     N = name.upper(); frames = []
     lines = []
     stroke_lines = []
@@ -279,10 +292,16 @@ def emit(strokes, vb, name, px):
         stroke_lines.append(f"  {{{len(frames)}, {len(fr)}, {depth}, {r:.4f}f}},")
         frames += fr
     lines += [f"/* Generated from the logo SVG by tools/svg2strips.py: do not edit.",
-              f" * {len(strokes)} strokes, {len(frames)} frames, made for up to {px:.3f} pixels per logo unit. */",
+              f" * {len(strokes)} strokes, {len(frames)} frames, made for up to {px:.3f} pixels per logo unit;",
+              f" * the mark, the first {mark[0]} strokes, for up to {mark_px:.3f}. */",
               f"#define {N}_VIEW_X {vb[0]:.1f}f", f"#define {N}_VIEW_Y {vb[1]:.1f}f",
               f"#define {N}_VIEW_W {vb[2]:.1f}f", f"#define {N}_VIEW_H {vb[3]:.1f}f",
               f"#define {N}_MAX_PX_PER_UNIT {px:.4f}f",
+              f"#define {N}_MARK_MAX_PX_PER_UNIT {mark_px:.4f}f",
+              f"/* The mark, the chip, is the first {N}_MARK_STROKES strokes; the rest are the name. */",
+              f"#define {N}_MARK_STROKES {mark[0]}",
+              f"#define {N}_MARK_X {mark[1][0]:.1f}f", f"#define {N}_MARK_Y {mark[1][1]:.1f}f",
+              f"#define {N}_MARK_W {mark[1][2]:.1f}f", f"#define {N}_MARK_H {mark[1][3]:.1f}f",
               f"static const logo_frame_t {name}_frames[{len(frames)}] = {{"]
     for c, n, side, argb in frames:
         lines.append(f"  {{{c[0]:.3f}f, {c[1]:.3f}f, {n[0]:.4f}f, {n[1]:.4f}f, "
@@ -298,13 +317,22 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("svg"); ap.add_argument("out"); ap.add_argument("name")
     ap.add_argument("--max-px-per-unit", type=float, required=True,
-                    help="largest zoom the program draws at, in screen pixels per logo unit")
+                    help="largest zoom the program draws the whole logo at, in screen pixels per logo unit")
+    ap.add_argument("--mark-right", type=float, required=True,
+                    help="the strokes wholly left of this x are the mark; they must come first")
+    ap.add_argument("--mark-max-px-per-unit", type=float, required=True,
+                    help="largest zoom the program draws the mark at, alone")
     a = ap.parse_args()
     # The dark-mode palette, made for a dark background, rounded to colours
     # RGB565 holds exactly: the solid strokes show no dither in 16-bit modes.
     ink, word = exact565("#eef1f8"), exact565("#ff8a4c")
     palette = {"ink": ("stroke", ink), "ink-fill": ("fill", ink), "word": ("stroke", word)}
+    # The mark is flattened for its own closest zoom, the rest for the whole logo's.
     strokes, vb = build(a.svg, palette, a.max_px_per_unit)
-    text, nf = emit(strokes, vb, a.name, a.max_px_per_unit)
+    close, _ = build(a.svg, palette, a.mark_max_px_per_unit)
+    count, box = mark_strokes(strokes, a.mark_right)
+    assert mark_strokes(close, a.mark_right)[0] == count
+    strokes = close[:count] + strokes[count:]
+    text, nf = emit(strokes, vb, a.name, a.max_px_per_unit, a.mark_max_px_per_unit, (count, box))
     open(a.out, "w").write(text)
     print(f"{a.name}: {len(strokes)} strokes, {nf} frames")

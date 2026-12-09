@@ -1,7 +1,8 @@
 /* The AICAflow splash: the logo SVG drawn as anti-aliased triangle strips.
- * It turns into place out of the fog, drifts slightly closer, and fades out;
- * the timeline is in splash_timeline.h. AICAflow plays the sound
- * (splash_audio.c): a fanfare made by tools/splash_sound.c starts with the
+ * The chip turns in out of the fog and comes close; the camera pulls back to
+ * the whole logo, the name now beside the chip, and the logo holds, then
+ * drifts closer as it fades out. The timeline is in splash_timeline.h.
+ * AICAflow plays the sound (splash_audio.c): a fanfare made by tools/splash_sound.c starts with the
  * first update and runs on the ARM7 by itself, through a DSP program, its
  * chord landing as the logo does.
  *
@@ -56,6 +57,7 @@ typedef struct {
   float picture_over; /* on the clock, when it was over, or < 0 */
   float flow_ended;   /* on the clock, when the flow was first seen ended, or < 0 */
   splash_view_t view;
+  size_t strokes; /* how many strokes to draw: the mark's, or all */
   int32_t fade_q; /* 0 = all background colour, 256 = full colour */
   uint32_t bg;    /* the background, 0xRRGGBB */
   float cx, cy;   /* the screen's centre in pixels */
@@ -145,7 +147,7 @@ void afx_splash_draw_opaque(void) {
   const float k = px_per_unit();
   load_view(&saved);
   put_header(&s.core_hdr);
-  for (size_t n = 0; n < ARRAY_LEN(aicaflow_strokes); n++) {
+  for (size_t n = 0; n < s.strokes; n++) {
     const logo_stroke_t *st = &aicaflow_strokes[n];
     const float inner_px = st->r * k - 0.5f;
     if (inner_px <= 0.0f) {
@@ -173,7 +175,7 @@ void afx_splash_draw_translucent(void) {
   const float k = px_per_unit();
   load_view(&saved);
   put_header(&s.feather_hdr);
-  for (size_t n = 0; n < ARRAY_LEN(aicaflow_strokes); n++) {
+  for (size_t n = 0; n < s.strokes; n++) {
     const logo_stroke_t *st = &aicaflow_strokes[n];
     const float r_px = st->r * k;
     const float inner = fmaxf(0.0f, r_px - 0.5f) / k, outer = (r_px + 0.5f) / k;
@@ -197,8 +199,8 @@ void afx_splash_draw_translucent(void) {
 
 /* The PVR looks fog up by 16 * log2(density * z), z being the 1/w a vertex
  * carries, clamped to at least entry 0: 16 entries an octave, linear within
- * each. With FOG_DENSITY 4 the splash's z of 0.45 to 1.04 lands on entries 14
- * to 33. Entry k stands for z = 2^(k >> 4) * (1 + (k & 15) / 16) / density;
+ * each. With FOG_DENSITY 4 the splash's z of 0.5 to 3.7 lands on entries 16
+ * to 62. Entry k stands for z = 2^(k >> 4) * (1 + (k & 15) / 16) / density;
  * the table holds linear fog over w = 1/z, from FOG_START_W (none) to
  * FOG_END_W (all background). */
 #define FOG_DENSITY 4.0f
@@ -243,6 +245,7 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   s.user = options->user;
   s.released = !options->ready;
   s.view = splash_view_at(0.0f);
+  s.strokes = AICAFLOW_MARK_STROKES;
   s.cx = (float)vid_mode->width * 0.5f;
   s.cy = (float)vid_mode->height * 0.5f;
   s.width_px = (float)vid_mode->width * SPLASH_WIDTH_FRACTION;
@@ -305,8 +308,13 @@ bool afx_splash_update(float seconds) {
   }
   const float t = s.t;
   s.xscale = fsaa_xscale(); /* a program may switch FSAA between frames */
+  const float fade = splash_fade(t, s.fade_out_start, s.fade_out_end);
   s.view = splash_view_at(fminf(t, SPLASH_SECONDS));
-  s.fade_q = t >= s.picture_end ? 0 : (int32_t)(splash_fade(t, s.fade_out_start, s.fade_out_end) * 256.0f + 0.5f);
+  if (t > s.fade_out_start) {
+    s.view.zoom *= splash_fade_zoom(1.0f - fade); /* a skip's fade-out drifts too */
+  }
+  s.strokes = t >= NAME_FROM ? ARRAY_LEN(aicaflow_strokes) : AICAFLOW_MARK_STROKES;
+  s.fade_q = t >= s.picture_end ? 0 : (int32_t)(fade * 256.0f + 0.5f);
   if (s.sound) {
     if (s.skipped) {
       const float left = splash_clamp((s.fade_out_end - t) / SKIP_SECONDS, 0.0f, 1.0f);

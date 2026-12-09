@@ -5,7 +5,9 @@
 `libaicaflow_splash.a` plays the AICAflow splash in any KOS program that uses
 AICAflow:
 
-- **Picture:** the logo turns in out of the fog as anti-aliased vector strips.
+- **Picture:** the chip turns in out of the fog and comes close, then the
+  camera pulls back to the whole logo, the name now beside the chip. It is
+  drawn as anti-aliased vector strips.
 - **Sound:** a short fanfare that spells the name in notes, A–C–A, and lands
   on a chord that rings through the DSP's resonators.
 
@@ -119,7 +121,7 @@ The splash also:
 
 - uses the PVR's table fog and sets the fog table and colour. A program that
   uses table fog itself sets them again afterwards;
-- draws at z from about 0.4 to 1.1, centred on `vid_mode`'s resolution, with or without FSAA;
+- draws at z from about 0.5 to 3.7, centred on `vid_mode`'s resolution, with or without FSAA;
 - leaves XMTRX as it found it.
 
 ## How it draws
@@ -149,8 +151,8 @@ point inside the same strips. All strips in a list share one header.
 The fog is the PVR's table fog in the background colour. A vertex's z is the
 zoom, and the splash fills the 129-entry table itself, so the logo is faint
 while it is small and clear once it is close. The PVR looks the table up by
-16 × log2(density × z), so the density (4) puts the splash's z on entries 14
-to 33.
+16 × log2(density × z), so the density (4) puts the splash's z on entries 16
+to 62.
 
 ## The sound
 
@@ -206,7 +208,9 @@ The library builds from files committed in `generated/`:
 the repository root).
 
 `LOGO_MAX_PX_PER_UNIT` in the Makefile sets how finely curves are flattened.
-It must cover `SPLASH_MAX_ZOOM` in `src/splash_timeline.h`.
+It must cover `SPLASH_MAX_ZOOM` in `src/splash_timeline.h`. The chip, the
+strokes left of `LOGO_MARK_RIGHT`, is flattened for its own close-up:
+`LOGO_MARK_MAX_PX_PER_UNIT` must cover `SPLASH_MARK_MAX_ZOOM`.
 
 To hear the generated flow on its own through the host renderer, with a
 plain room instead of the resonators:

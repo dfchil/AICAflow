@@ -195,6 +195,13 @@ the commit history.
   `bloom_pulse`) and the picture-following lane mode, timed to the old
   timeline, are gone, and with them `make assets`' `SPLASH_SOUND` and
   `SPLASH_FOLLOW`.
+- The splash's picture starts with the chip alone. It turns in out of the fog
+  and comes close until it nearly fills the screen; the name comes in out of
+  sight to its right at 1.35 s, and the camera pulls back to the whole logo,
+  which lands at 2.0 s as before. The logo drifts closer as it fades out, a
+  skip's fade-out too. `tools/svg2strips.py` flattens the chip for its own
+  closest zoom (`--mark-right`, `--mark-max-px-per-unit`) and writes
+  `AICAFLOW_MARK_STROKES` and the chip's box.
 - The host backend's mix leaves the chip 1 dB below unity, before the int16
   clamp. At unity, SM64's sound test clipped in 14 sounds that are clean on
   the console at the same level.
