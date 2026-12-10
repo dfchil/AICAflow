@@ -56,6 +56,12 @@ lets a flow shape a note's fade with the AICA envelope: a decay-rate change
 mid-note takes effect at once, so a few rate changes can replace a run of
 level steps.
 
+The NOTEs between two WAITs start on the same sample. Each writes its voice's
+registers and its key-on bit, and the executor writes the AICA's execute bit
+once, before the next WAIT or at the end of its pass; the chip then starts
+every voice whose key-on bit is set. A NOTE on a voice that is still keyed on
+is the exception: that voice is keyed off, written and keyed on at once.
+
 A finite one-shot normally emits NOTE, one or more WAITs, KEYOFF, any intended
 release-tail WAIT, then END. A looping source sample does not make a flow
 infinite: it still needs an authored KEYOFF and END. PARK is reserved for

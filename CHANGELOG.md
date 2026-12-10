@@ -288,6 +288,16 @@ the commit history.
 
 ### Fixed
 
+- The channels of a stereo stream started some 0.7 ms apart on a console: the
+  firmware keyed each `NOTE`'s voice on with a register write of its own, a
+  NOTE's worth of ARM7 time after the one before. A recording of the right
+  channel lay 31 to 34 samples (at 48 kHz) behind the left, which pulls the
+  image to the left and combs a mono sum. The NOTEs of one tick now write
+  their key-on bits alone and one write executes them, so a stream's channels,
+  a chord's notes and the voices a resume restores start on the same sample.
+  A NOTE on a voice still keyed on starts by itself, as before. ABI stays 14;
+  the firmware is rebuilt. Checked on a console with three stereo streams,
+  whose channels now lie on the same sample of a recording.
 - The splash kept its sound's bank after a skip: `afx_splash_end()` freed
   the bank outright, which AICAflow refuses while the stopped flow still
   retains it, so its 640 bytes of sound memory were never given back. It now

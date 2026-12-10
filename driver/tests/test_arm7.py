@@ -39,8 +39,12 @@ static uintptr_t aica_ptr(uint32_t address) {
 #define AICA_RAM(address) aica_ptr(address)
 /* Counts the key-offs: a control write executing key-on with KYONB clear. */
 static uint32_t keyoff_writes;
+/* And the waiting key-ons' executions: one with KYONB set. A NOTE that starts
+ * a keyed-on voice again writes its own through the channel's block. */
+static uint32_t keyon_writes;
 #define AICA_REG_WRITE(offset, value) \
     (keyoff_writes += ((value) & (AFX_KEYON | AFX_KEYON_EXECUTE)) == AFX_KEYON_EXECUTE, \
+     keyon_writes += ((value) & (AFX_KEYON | AFX_KEYON_EXECUTE)) == (AFX_KEYON | AFX_KEYON_EXECUTE), \
      *(volatile uint32_t *)(AFX_AICA_REG_BASE + (offset)) = (value))
 static uint16_t song_position[AFX_MAX_FLOW_SLOTS];
 #include "sample_address.h"
@@ -102,7 +106,7 @@ globals_ = source[source.index("static const uint8_t gain_attenuation"):
 globals_ += "\n#define SONG_FIELD(image, field) image_word(image, offsetof(afx_song_image_header_t, field))\n"
 names = ("range", "asset_range", "clear_words", "dsp_returns", "dsp_disable", "dsp_nop", "scene_result", "dsp_control", "reference_index",
          "multiply_gain", "apply_gain", "projected_mix", "projected_direct",
-         "projected_pitch", "projected_dsp_send", "write_projection", "release_voice", "keyoff",
+         "projected_pitch", "projected_dsp_send", "write_projection", "release_voice", "keyon_execute", "keyoff",
          "image_word", "song_control", "song_executor", "song_enter",
          "stream_position", "state_word", "install_voice", "write_restore", "pool_take", "pool_give",
          "song_map", "song_unmap", "song_start", "tick_due", "schedule_wait", "record_lateness",
@@ -227,11 +231,15 @@ int main(void) {
     assert(registers[0][AFX_FIELD_PITCH] == 0xabcd && registers[1][AFX_FIELD_PITCH] == 0xabcd);
     assert(!voice_flags[0] && !voice_flags[1]);
     restore_states[1].fields[AFX_FIELD_SAMPLE_LOW] = 32;
+    uint32_t restored = keyon_writes;
     rebuild(1, 3, AFX_REBUILD_RUN, (const uint8_t *)&request);
     assert(last_result == AFX_OK && ctx->state == AFX_RUNNING);
     assert(ctx->pc == 0x1028 && ctx->remaining_wait == 17 && ctx->deadline == 99);
+    /* Both voices carry the key-on bit, and one write, the last voice's,
+     * executed it: they resume on the same sample. */
+    assert(keyon_writes == restored + 1 && !keyon_waiting);
     for (unsigned i = 0; i < 2; ++i) {
-        assert(registers[i][AFX_FIELD_CONTROL] == 0xc201);
+        assert(registers[i][AFX_FIELD_CONTROL] == (i ? 0xc201 : 0x4201));
         assert(registers[i][AFX_FIELD_SAMPLE_LOW] == 0);
         assert(registers[i][AFX_FIELD_PITCH] == 0x123);
         assert(voice_flags[i] == VOICE_LATCHED);
@@ -467,6 +475,43 @@ int main(void) {
     afx_gain_payload_t silent = {.gain = 0};
     set_instance_gain(4, (const uint8_t *)&silent);
     assert(write_note(fresh, &note) == AFX_OK && registers[0][AFX_FIELD_TOTAL_LEVEL] == 0xff00);
+    /* The NOTEs of one tick on silent voices, a stream's channels, start on
+     * one write: each writes its key-on bit alone, and the flow's pass ends
+     * with the execute bit on the last, so they begin on the same sample. */
+    const uint8_t pair[] = {AFX_OP_NOTE, 0, 0, 0, 0, 0, 0, 0, AFX_OP_NOTE, 1, 0, 0, 0, 0, 0, 0,
+                            AFX_OP_WAIT8, 2, AFX_OP_NOTE, 0, 0, 0, 0, 0, 0, 0, AFX_OP_PARK};
+    memcpy(stream_bytes, pair, sizeof(pair));
+    keyon_execute();
+    fresh->channels = 2;
+    keyoff(fresh);
+    voice_flags[1] = 0; voice_held[1] = 0; voice_lane_pan[1] = 0; voice_lane_pitch[1] = 0;
+    voice_lane_gain[1] = voice_lane_dsp_send[1] = 255;
+    fresh->flags = AFX_FLAG_CONTROLLED; fresh->tempo_period_q8_8 = 256;
+    fresh->image_base = fresh->pc = STREAM_BASE; fresh->end = STREAM_BASE + sizeof(pair);
+    fresh->remaining_wait = 0;
+    clock_value = 200; fresh->deadline = 200;
+    uint32_t keyons = keyon_writes;
+    service(3);
+    assert(fresh->state == AFX_RUNNING && fresh->deadline == 202 && !keyon_waiting);
+    assert(keyon_writes == keyons + 1);
+    assert(registers[0][AFX_FIELD_CONTROL] == 0x4201 && registers[1][AFX_FIELD_CONTROL] == 0xc201);
+    assert((voice_control[0] & AFX_KEYON) && (voice_control[1] & AFX_KEYON));
+    /* A NOTE on a voice still keyed on executes its own key-on, right after
+     * its key-off and its fields, and leaves none waiting. */
+    clock_value = 202;
+    keyoffs = keyoff_writes;
+    service(3);
+    assert(last_state == AFX_PARKED && keyoff_writes == keyoffs + 1 && keyon_writes == keyons + 1);
+    assert(registers[0][AFX_FIELD_CONTROL] == 0xc201 && !keyon_waiting);
+    /* Late, a pass runs the notes on both sides of a wait: those before it
+     * are executed before those after it are written. */
+    keyoff(fresh);
+    fresh->state = AFX_RUNNING; fresh->pc = STREAM_BASE; fresh->deadline = 210; fresh->remaining_wait = 0;
+    clock_value = 220;
+    keyons = keyon_writes;
+    service(3);
+    assert(last_state == AFX_PARKED && keyon_writes == keyons + 1);
+    assert(registers[0][AFX_FIELD_CONTROL] == 0xc201 && registers[1][AFX_FIELD_CONTROL] == 0xc201);
 
     /* A bank table, at the first word after a 37-byte stream: empty, or each
      * slot a bank inside the asset arena, and inside the image. */

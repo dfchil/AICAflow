@@ -57,9 +57,14 @@ the console's HDMI audio shows clean tones of the expected pitch, each part
 The PC backend's tests (`driver/host/tests/test_stream.c`) run with DMA that
 is immediate.
 
-The firmware keys the channels on one register write after another, so stereo
-channels may start a few samples apart. Starting them on the same sample would
-need a firmware change.
+The firmware starts a stream's channels on the same sample: the NOTEs of one
+tick write their key-on bits, and one register write executes them all. It
+used to key each channel on by itself, and on a console the second channel of
+a stereo stream then began 31 to 34 samples of a 48 kHz recording, some
+0.7 ms, after the first. Checked on a console on 10 December 2026 with three
+stereo streams of Sonic Adventure, its two opening movies' sound and its
+title music: the two channels of each lie on the same sample of the
+recording.
 
 ## Left for later
 

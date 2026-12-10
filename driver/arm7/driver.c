@@ -53,6 +53,12 @@ static uint16_t voice_base_mix[AFX_AICA_CHANNEL_COUNT];
 static uint16_t voice_base_pitch[AFX_AICA_CHANNEL_COUNT];
 static uint16_t voice_base_direct[AFX_AICA_CHANNEL_COUNT];
 static uint16_t voice_base_dsp_send[AFX_AICA_CHANNEL_COUNT];
+/* The voice whose key-on waits for its execute bit, plus one; 0 while none
+ * waits. A control word written with the execute bit starts every voice
+ * whose key-on bit is set, so the NOTEs of one tick write their key-on bits
+ * alone and one write starts them on the same sample: a stream's channels,
+ * a chord. */
+static uint32_t keyon_waiting;
 static uint32_t dsp_owner;
 static uint32_t dsp_delay_base, dsp_delay_bytes;
 extern void arm_fiq_enable(void);
@@ -194,6 +200,13 @@ static void release_voice(uint32_t physical) {
     voice_control[physical] = (voice_control[physical] & ~AFX_KEYON) | AFX_KEYON_EXECUTE;
     AICA_REG_WRITE(physical * AFX_AICA_CHANNEL_REG_STRIDE, voice_control[physical]);
 }
+/* Starts the voices whose key-on waits. */
+static void keyon_execute(void) {
+    if (!keyon_waiting) return;
+    uint32_t physical = keyon_waiting - 1u;
+    keyon_waiting = 0;
+    AICA_REG_WRITE(physical * AFX_AICA_CHANNEL_REG_STRIDE, voice_control[physical]);
+}
 static void keyoff(const volatile afx_runtime_slot_t *context) {
     for (uint32_t local = 0; local < context->channels; ++local) {
         uint32_t physical;
@@ -329,13 +342,16 @@ static uint32_t state_word(const volatile afx_runtime_slot_t *context) {
 /* Install a complete NOTE/RESTORE state; key-on is always the final write.
  * The AICA ignores a key-on on a voice still keyed on, so a voice that is
  * keyed on is keyed off first and the note starts again, as on MultiPCM.
- * The field writes then stand between the key-off and the key-on. */
+ * The field writes then stand between the key-off and the key-on, which is
+ * executed at once to keep that short. A silent voice's key-on waits for
+ * keyon_execute(), with the others of its tick. */
 static afx_result_t install_voice(const volatile afx_runtime_slot_t *context,
                                   uint32_t physical, uint16_t words[AFX_FIELD_COUNT], int run) {
     afx_result_t result = resolve_sample_address(context, &words[AFX_FIELD_CONTROL],
                                                 &words[AFX_FIELD_SAMPLE_LOW]);
     if (result) return result;
-    if (run && (voice_control[physical] & AFX_KEYON)) release_voice(physical);
+    int restart = run && (voice_control[physical] & AFX_KEYON);
+    if (restart) release_voice(physical);
     uint32_t held = voice_held[physical];
     voice_held[physical] = 0;
     voice_flags[physical] = (voice_flags[physical] & VOICE_MUTED) | VOICE_LATCHED;
@@ -357,7 +373,11 @@ static afx_result_t install_voice(const volatile afx_runtime_slot_t *context,
         if (!(held & (1u << field))) AICA_CHANNEL_SET(regs, field, words[field]);
     if (run) control |= AFX_KEYON | AFX_KEYON_EXECUTE;
     voice_control[physical] = control;
-    if (run) AICA_CHANNEL_SET(regs, AFX_FIELD_CONTROL, control);
+    if (restart) AICA_CHANNEL_SET(regs, AFX_FIELD_CONTROL, control);
+    else if (run) {
+        AICA_CHANNEL_SET(regs, AFX_FIELD_CONTROL, control & ~AFX_KEYON_EXECUTE);
+        keyon_waiting = physical + 1u;
+    }
     return AFX_OK;
 }
 static afx_result_t write_note(const volatile afx_runtime_slot_t *context,
@@ -568,6 +588,9 @@ static void execute(uint32_t index, volatile afx_runtime_slot_t *context,
         case AFX_OP_WAIT8:
         case AFX_OP_WAIT16:
         case AFX_OP_WAIT32: {
+            /* The notes before a wait start before the ones after it, also
+             * when this pass runs both. */
+            keyon_execute();
             schedule_wait(x, event.wait);
             looped = 0;
             break;
@@ -643,14 +666,12 @@ static void execute(uint32_t index, volatile afx_runtime_slot_t *context,
 static void service(uint32_t index) {
     volatile afx_runtime_slot_t *context = &contexts[index];
     if (context->state != AFX_RUNNING) return;
-    if (!(context->flags & AFX_FLAG_POOL)) {
-        execute(index, context, context, 0);
-        return;
-    }
-    for (uint32_t e = 0; e < 2u && context->state == AFX_RUNNING; ++e) {
+    if (!(context->flags & AFX_FLAG_POOL)) execute(index, context, context, 0);
+    else for (uint32_t e = 0; e < 2u && context->state == AFX_RUNNING; ++e) {
         volatile afx_runtime_slot_t *x = song_executor(context, e);
         if (x->state == AFX_RUNNING) execute(index, context, x, e);
     }
+    keyon_execute();
 }
 /* An AFX_FLAG_BANKS flow's bank table: inside the image, and every slot it
  * fills a bank in the asset arena. Slot 0 comes from the activation. */
@@ -940,6 +961,7 @@ static void rebuild(uint32_t reference, uint32_t sequence, uint32_t flags,
             return;
         }
     }
+    keyon_execute();
     volatile afx_runtime_slot_t *x = context;
     if (pool) {
         /* The newest play resumes on executor 0, with fresh voices. */
