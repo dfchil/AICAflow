@@ -92,8 +92,10 @@ the commit history.
   rules for its arguments. A level or a matrix entry can now follow the
   program without a new install, which stops the program and clears its delay
   ring. SH4 writes the register itself: no firmware change and no new
-  command. Checked on the host (`driver/tests/test_bank.c`); not run on
-  hardware yet.
+  command. Checked on the host (`driver/tests/test_bank.c`) and on a
+  console on 10 December 2026, where Sonic Adventure's reverb level and its
+  four QSound positions change through it while the program runs: a level
+  that alternated every 128 frames showed in a recording with no dropout.
 
 ### Removed
 
