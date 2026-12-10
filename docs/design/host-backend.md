@@ -185,8 +185,9 @@ the same flow rendered on the host.
   Programs that use AICAflow set `flags.no_snd_init`, so no device was open.
   It also gains `thd_pass`, `thd_sleep`, `timer_us_gettime64` and
   `timer_ms_gettime64` in its host KOS shim, which the examples use.
-- **Tools.** `afx_render` plays a flow and bank into a WAV, optionally with
-  the room reverb, for listening without a console.
+- **Tools.** `afx_render` plays a flow or song and its banks into a WAV,
+  optionally with the room reverb, for listening without a console. A
+  flow with several banks takes one file for each slot, in any order.
 - **Tests.** The console checks (`driver/tests/check_*.c`) run unchanged on
   the host, with a test `kos.h` whose sleep renders. `make -C driver/host
   web-check` runs them under Node from an Emscripten build without threads.

@@ -2,11 +2,16 @@
  * the real firmware and SH4 library on the software AICA.
  *
  *   afx_render [-s seconds] [-g gain] [-f firmware.drv] [--room feedback,damping,wet_q8]
- *              [--coef index=value]... bank.afb flow.afx|song.afm out.wav
+ *              [--coef index=value]... [bank.afb]... flow.afx|song.afm out.wav
+ *
+ * The banks are those the flow plays from, one file for each of its bank
+ * slots (up to AFX_MAX_FLOW_BANKS), in any order: each fills the slot whose
+ * identity it carries. A flow without samples takes none.
  *
  * --room installs afx_dsp_program_room() as the DSP scene; --coef then
  * overrides its coefficients, as a program tuning a preset would. */
 #include <aicaflow/bank.h>
+#include <aicaflow/codec.h>
 #include <aicaflow/dsp.h>
 #include <aicaflow/host.h>
 #include <aicaflow/host_audio.h>
@@ -33,6 +38,18 @@ static void *read_file(const char *path, uint32_t *size) {
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 
+/* A flow's header, or a song's in a flow header's terms, for its bank slots. */
+static bool bank_header(const void *data, uint32_t size, afx_file_header_t *out) {
+    if (size >= 4 && !memcmp(data, "AFM1", 4)) {
+        afx_song_header_t song;
+        if (afx_song_validate_layout(data, size, &song, NULL)) return false;
+        *out = (afx_file_header_t){ .flags = song.flags, .bank_id_low = song.bank_id_low,
+                                    .bank_id_high = song.bank_id_high, .banks_offset = song.banks_offset };
+        return true;
+    }
+    return !afx_file_validate_layout(data, size, out);
+}
+
 static volatile int ended;
 static void on_end(afx_instance_t instance, const afx_instance_status_t *status, void *user) {
     (void)instance; (void)status; (void)user;
@@ -57,15 +74,23 @@ int main(int argc, char **argv) {
                  sscanf(argv[++arg], "%d=%d", &coef_index[coefs], &coef_value[coefs]) == 2) ++coefs;
         else { fprintf(stderr, "afx_render: bad option %s\n", argv[arg]); return 2; }
     }
-    if (argc - arg != 3) {
+    int files = argc - arg - 2;
+    if (files < 0 || files > (int)AFX_MAX_FLOW_BANKS) {
         fprintf(stderr, "usage: afx_render [-s seconds] [-g gain] [-f firmware.drv] [--room fb,damping,wet_q8] "
-                        "[--coef index=value]... bank.afb flow.afx out.wav\n");
+                        "[--coef index=value]... [bank.afb]... flow.afx|song.afm out.wav\n");
         return 2;
     }
+    const char *flow_path = argv[argc - 2], *out_path = argv[argc - 1];
     uint32_t firmware_size, flow_size;
     void *firmware = read_file(firmware_path, &firmware_size);
-    void *flow_data = read_file(argv[arg + 1], &flow_size);
+    void *flow_data = read_file(flow_path, &flow_size);
     if (!firmware || !flow_data) { fprintf(stderr, "afx_render: cannot read the firmware or flow\n"); return 1; }
+    bool song = flow_size >= 4 && !memcmp(flow_data, "AFM1", 4);
+    afx_file_header_t flow_header;
+    if (!bank_header(flow_data, flow_size, &flow_header)) {
+        fprintf(stderr, "afx_render: %s is not a flow or song\n", flow_path);
+        return 1;
+    }
     int result = afx_init(firmware, firmware_size);
     if (result) { fprintf(stderr, "afx_render: afx_init %d\n", result); return 1; }
     if (room) {
@@ -77,22 +102,44 @@ int main(int argc, char **argv) {
         if (!result) result = afx_dsp_scene_program(&program, sizeof(program));
         if (result) { fprintf(stderr, "afx_render: room %d\n", result); return 1; }
     }
-    afx_bank_t bank = {0};
+    afx_bank_t loaded[AFX_MAX_FLOW_BANKS] = {0};
+    const afx_bank_t *banks[AFX_MAX_FLOW_BANKS] = {0};
+    bool used[AFX_MAX_FLOW_BANKS] = {0};
+    for (int i = 0; i < files; ++i) {
+        result = afx_bank_load_file(&loaded[i], argv[arg + i]);
+        if (result) { fprintf(stderr, "afx_render: cannot load %s (%d)\n", argv[arg + i], result); return 1; }
+    }
+    uint32_t slots = afx_file_bank_count(flow_data, &flow_header);
+    for (uint32_t slot = 0; slot < slots; ++slot) {
+        uint32_t low, high;
+        afx_file_bank_identity(flow_data, &flow_header, slot, &low, &high);
+        for (int i = 0; !banks[slot] && i < files; ++i)
+            if (!used[i] && loaded[i].id.low == low && loaded[i].id.high == high) {
+                used[i] = true;
+                banks[slot] = &loaded[i];
+            }
+        if (!banks[slot]) {
+            fprintf(stderr, "afx_render: no bank file for slot %u, identity %08x%08x\n", slot, high, low);
+            return 1;
+        }
+    }
+    for (int i = 0; i < files; ++i)
+        if (!used[i]) {
+            fprintf(stderr, "afx_render: %s fills none of the flow's bank slots\n", argv[arg + i]);
+            return 1;
+        }
     afx_asset_t flow;
     afx_instance_t instance;
-    result = afx_bank_load_file(&bank, argv[arg]);
     /* An AFM song plays as a flow does, through its instance. */
-    const afx_bank_t *banks[1] = {&bank};
-    if (!result) result = flow_size >= 4 && !memcmp(flow_data, "AFM1", 4)
-        ? afx_song_load(banks, 1, flow_data, flow_size, &flow)
-        : afx_bank_flow_upload(&bank, flow_data, flow_size, &flow);
+    result = song ? afx_song_load(banks, slots, flow_data, flow_size, &flow)
+                  : afx_flow_upload(banks, slots, flow_data, flow_size, &flow);
     afx_set_end_callback(on_end, NULL);
     if (!result) result = afx_instance_activate(flow, &instance);
     if (!result && gain != 255) result = afx_instance_gain(instance, (uint8_t)gain);
     if (result) { fprintf(stderr, "afx_render: load/activate %d\n", result); return 1; }
 
-    FILE *out = fopen(argv[arg + 2], "wb");
-    if (!out) { fprintf(stderr, "afx_render: cannot write %s\n", argv[arg + 2]); return 1; }
+    FILE *out = fopen(out_path, "wb");
+    if (!out) { fprintf(stderr, "afx_render: cannot write %s\n", out_path); return 1; }
     uint8_t header[44] = {0};
     fwrite(header, 1, sizeof(header), out);
     uint32_t rate = afx_host_audio_rate(), total = (uint32_t)(seconds * rate), frames = 0;
@@ -116,7 +163,7 @@ int main(int argc, char **argv) {
     fseek(out, 0, SEEK_SET);
     fwrite(header, 1, sizeof(header), out);
     fclose(out);
-    printf("%s: %.1f s%s, peak %ld, clipped samples %ld\n", argv[arg + 2], (double)frames / rate,
+    printf("%s: %.1f s%s, peak %ld, clipped samples %ld\n", out_path, (double)frames / rate,
            ended ? " (the flow ended)" : "", peak, clipped);
     if (!ended) (void)afx_instance_stop(instance);
     afx_shutdown();
