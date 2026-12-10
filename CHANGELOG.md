@@ -302,6 +302,15 @@ the commit history.
 
 ### Fixed
 
+- A program with stream channels linked libgcc's 64-bit division, about
+  1 KB on the SH-4, which has only division steps (`div1`) and divides in a
+  library routine. `<aicaflow/stream.h>` divided 64-bit numbers in two places:
+  the pitch word took 64-bit operands it never needs for rates up to 88200,
+  and a batch's ring offset took the byte count since the start modulo the
+  ring. The pitch word now divides in 32 bits, to the same word for every
+  rate from 2000 to 88200, and the offset is reduced 15 bits at a time in
+  32-bit divisions, which a ring below 2^17 bytes allows. The stream module
+  now needs only `__udivsi3_i4i`, which the instance code already uses.
 - The channels of a stereo stream started some 0.7 ms apart on a console: the
   firmware keyed each `NOTE`'s voice on with a register write of its own, a
   NOTE's worth of ARM7 time after the one before. A recording of the right
