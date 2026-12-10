@@ -73,17 +73,30 @@ static uint16_t direct_word(uint8_t pan) {
     return (uint16_t)(0x0f00u | (pan < 16 ? 0x10u | (15u - pan) : pan - 16u));
 }
 
-/* The AICA pitch word nearest to rate, and the same ratio for the play position. */
+/* The AICA pitch word nearest to rate, and the same ratio for the play position.
+ * scaled stays below 2 * 88200 for rates up to 88200, so scaled * 1024 fits
+ * 32 bits and the division is a 32-bit one. */
 static uint16_t pitch_word(afx_stream_t *s, uint32_t rate) {
     int octave = 1;
     while (octave > -7 && (octave >= 0 ? 44100u << octave : 44100u >> -octave) > rate) --octave;
-    uint64_t scaled = octave >= 0 ? (uint64_t)rate : (uint64_t)rate << -octave;
-    uint64_t base = octave >= 0 ? 44100u << octave : 44100u;
-    uint32_t fns = (uint32_t)((scaled * 1024u + base / 2u) / base) - 1024u;
+    uint32_t scaled = octave >= 0 ? rate : rate << -octave;
+    uint32_t base = octave >= 0 ? 44100u << octave : 44100u;
+    uint32_t fns = (scaled * 1024u + base / 2u) / base - 1024u;
     if (fns >= 1024u) { ++octave; fns = 0; }
     s->pitch_mul = octave >= 0 ? (1024u + fns) << octave : 1024u + fns;
     s->pitch_shift = octave >= 0 ? 10u : 10u + (uint32_t)-octave;
     return (uint16_t)((((uint32_t)octave & 0xfu) << 11) | fns);
+}
+
+/* committed % ring_bytes without a 64-bit division, which the SH-4 does in a
+ * library routine of half a kilobyte. ring_bytes is below 2^17, so a
+ * remainder shifted left by 15 fits 32 bits: the count goes in 15 bits at a
+ * time. */
+static uint32_t ring_offset(const afx_stream_t *s) {
+    uint32_t r = (uint32_t)(s->committed >> 45) % s->ring_bytes;
+    for (int shift = 30; shift >= 0; shift -= 15)
+        r = ((r << 15) | ((uint32_t)(s->committed >> shift) & 0x7fffu)) % s->ring_bytes;
+    return r;
 }
 
 /* Reads the clock. Bytes of each ring surely played (low) and possibly played (high). */
@@ -167,7 +180,7 @@ static void batch_start(afx_stream_t *s) {
     uint32_t bytes = s->staged < room ? s->staged : room;
     bytes &= ~(STREAM_BLOCK - 1u);
     if (!bytes) return;
-    uint32_t offset = (uint32_t)(s->committed % s->ring_bytes);
+    uint32_t offset = ring_offset(s);
     uint32_t first = bytes < s->ring_bytes - offset ? bytes : s->ring_bytes - offset;
     uint32_t count = 0;
     for (uint32_t c = 0; c < s->channels; ++c) {
