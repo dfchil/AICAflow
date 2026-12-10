@@ -206,6 +206,15 @@ int afx_dsp_scene_program(const void *program, uint32_t bytes);
 int afx_dsp_scene_program_ring(const void *program, uint32_t bytes, uint8_t rbl);
 /* Gates the current scene program’s stereo returns without replacing its state. */
 int afx_dsp_scene_returns(bool enabled);
+/* Rewrites COEF[index] of the installed scene program in place. Nothing else
+ * changes: the delay ring and TEMP keep their contents, so a level or a
+ * matrix entry can follow the program without a new install. index and value
+ * are afx_dsp_program_coefficient()'s: 0..127, low three bits clear. Several
+ * calls are not applied together; the DSP may run a sample between them.
+ * The value is not kept: a later install writes its own image's coefficients.
+ * No builder's limit applies here, so a feedback coefficient is the caller's
+ * to keep stable. Returns -AFX_BUSY while no program is installed. */
+int afx_dsp_scene_coefficient(uint8_t index, int16_t value);
 int afx_dsp_scene_disable(void);
 /* The instance's last reported status; no AICA access. state, sequence and
  * result are as the firmware last reported them; position, next_deadline and

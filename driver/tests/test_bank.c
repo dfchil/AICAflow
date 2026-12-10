@@ -988,6 +988,43 @@ static void test_dsp_allocations(void) {
     assert(afx_mem_stats(&after) == AFX_OK && after.free_bytes == before.free_bytes);
 }
 
+/* A coefficient of the installed program changes in place: its register
+ * alone is written, and no command goes to ARM7. */
+static void test_dsp_coefficient(void) {
+    afx_dsp_program_t dsp;
+    assert(!g_dsp_scene && afx_dsp_scene_coefficient(0, 8192) == -AFX_BUSY);
+    assert(afx_dsp_program_delay(&dsp, 100, 8192, false) == AFX_OK);
+    assert(afx_dsp_program_coefficient(&dsp, 127, -16384) == AFX_OK);
+    auto_dsp_ack = 1;
+    assert(afx_dsp_scene_program_ring(&dsp, sizeof(dsp), 0) == AFX_OK);
+    uint8_t before[sizeof(dsp_registers)];
+    memcpy(before, dsp_registers, sizeof(before));
+    uint32_t head = queue_head(), ring = g_dsp_ring;
+    assert(afx_read32(dsp_registers + 0x3000 + 127 * 4) == 0xc000);
+    assert(afx_dsp_scene_coefficient(127, 32760) == AFX_OK);
+    assert(afx_dsp_scene_coefficient(5, -32768) == AFX_OK);
+    assert(afx_read32(dsp_registers + 0x3000 + 127 * 4) == 32760);
+    assert(afx_read32(dsp_registers + 0x3000 + 5 * 4) == 0x8000);
+    afx_write32(before + 0x3000 + 127 * 4, 32760);
+    afx_write32(before + 0x3000 + 5 * 4, 0x8000);
+    assert(!memcmp(before, dsp_registers, sizeof(before)));
+    assert(queue_head() == head && g_dsp_ring == ring);
+    /* The builder's rules: an index past the last and unaligned values. */
+    assert(afx_dsp_scene_coefficient(128, 8192) == -AFX_BAD_COMMAND);
+    for (int16_t low = 1; low < 8; ++low)
+        assert(afx_dsp_scene_coefficient(5, (int16_t)(8192 + low)) == -AFX_BAD_COMMAND);
+    assert(!memcmp(before, dsp_registers, sizeof(before)));
+    /* Gated returns do not stop it, and a new install has its own values. */
+    assert(afx_dsp_scene_returns(false) == AFX_OK);
+    assert(afx_dsp_scene_coefficient(5, 8192) == AFX_OK);
+    assert(afx_read32(dsp_registers + 0x3000 + 5 * 4) == 8192);
+    assert(afx_dsp_scene_program_ring(&dsp, sizeof(dsp), 0) == AFX_OK);
+    assert(afx_read32(dsp_registers + 0x3000 + 127 * 4) == 0xc000);
+    assert(afx_dsp_scene_disable() == AFX_OK);
+    assert(afx_dsp_scene_coefficient(0, 8192) == -AFX_BUSY);
+    auto_dsp_ack = 0;
+}
+
 /* One entry of a test scene; files are copied in 32-byte aligned. */
 typedef struct {
     uint32_t kind;
@@ -1473,6 +1510,7 @@ int main(int argc, char **argv) {
     test_bank_load_busy_lock(bank_data);
     test_lock_waits_for_calls();
     test_dsp_allocations();
+    test_dsp_coefficient();
     flow_file(flow_data, 0x12345678u, 0x9abcdef0u);
     assert(afx_file_validate(flow_data, sizeof(flow_data), NULL) == AFX_OK);
     afx_validation_profile_t profile;

@@ -179,6 +179,7 @@ int afx_dsp_program_step(afx_dsp_program_t *program, uint8_t index,
  * +0.25, 16384 about +0.5, 32760 is the largest positive near-unity value and
  * -32768 is exact negative unity. Each instruction with YSEL=1 reads the
  * coefficient at its own step index; there is no separate coefficient address.
+ * afx_dsp_scene_coefficient() changes one of the installed program's.
  */
 int afx_dsp_program_coefficient(afx_dsp_program_t *program, uint8_t index,
                                 int16_t value);

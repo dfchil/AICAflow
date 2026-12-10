@@ -28,6 +28,14 @@ its existing AICA DSP-send register value; SH4 owns program installation and
 return gating. Use `afx_dsp_scene_returns(false)` to audition dry routing
 without replacing the program.
 
+`afx_dsp_scene_coefficient(index, value)` rewrites one coefficient of the
+installed program in place, with the builder's rules for both arguments. The
+delay ring and the program's other state stay as they are, which a new
+install would clear: use it for a level or a matrix entry that follows the
+program, such as a reverb's wet gain or a positional mix. Calls are separate
+register writes, not one update, and no builder checks the result, so keep
+feedback coefficients below unity yourself.
+
 SH4 allocates DSP rings within the AICA asset arena, on 2 KiB boundaries.
 A program without `MRD`/`MWT` instructions needs no ring; RBL 0, 1, 2 and 3
 allocate 16, 32, 64 and 128 KiB respectively. Install a memory-using scene

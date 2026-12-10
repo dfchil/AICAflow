@@ -87,6 +87,15 @@ the commit history.
   the slot's bank. No firmware change; ABI 13. Checked on hardware by
   `make -C driver scenes-check`, which streams a 32 KiB phrase while instances
   activate beside each chunk.
+- `afx_dsp_scene_coefficient(index, value)` rewrites one coefficient of the
+  installed DSP program in place, with `afx_dsp_program_coefficient()`'s
+  rules for its arguments. A level or a matrix entry can now follow the
+  program without a new install, which stops the program and clears its delay
+  ring. SH4 writes the register itself: no firmware change and no new
+  command. Checked on the host (`driver/tests/test_bank.c`) and on a
+  console on 10 December 2026, where Sonic Adventure's reverb level and its
+  four QSound positions change through it while the program runs: a level
+  that alternated every 128 frames showed in a recording with no dropout.
 
 ### Removed
 
