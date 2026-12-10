@@ -37,6 +37,9 @@ make -C driver/host afx_render
 driver/host/afx_render -s 30 bank.afb flow.afx out.wav
 ```
 
+A flow or song with `AFX_FLAG_BANKS` takes its banks the same way, one file
+for each slot in any order (`scene.afb core.afb flow.afx out.wav`).
+
 Host checks prove asset/command properties, not audible equality on hardware.
 Hardware smoke testing is manual: run quickstart, the DSP demo and tuner,
 verify playback, bank replacement, STOP/recycle, seek and a runtime DSP program.

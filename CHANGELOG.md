@@ -194,6 +194,11 @@ the commit history.
 
 ### Changed
 
+- `afx_render` takes a flow's or song's banks, one file for each bank slot
+  (up to four, `AFX_FLAG_BANKS`), in any order: each fills the slot whose
+  identity it carries, and a missing or extra bank is an error. A flow without
+  samples takes none. It took one bank before, so it could not play a flow
+  with several.
 - The splash is shorter and its sound is a fanfare. The logo lands at 2.0 s
   instead of 3.6 s and holds until 3.6 s; with the sound's tail the splash
   runs about 5.5 s instead of 7.7 s. The fanfare spells the name: a bloom of
