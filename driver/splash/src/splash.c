@@ -1,10 +1,10 @@
 /* The AICAflow splash: the logo SVG drawn as anti-aliased triangle strips.
  * The chip turns in out of the fog and comes close; the camera pulls back to
- * the whole logo, the name now beside the chip, and the logo holds, then
- * drifts closer as it fades out. The timeline is in splash_timeline.h.
- * AICAflow plays the sound (splash_audio.c): a fanfare made by tools/splash_sound.c starts with the
- * first update and runs on the ARM7 by itself, through a DSP program, its
- * chord landing as the logo does.
+ * the logo, "AICA" now beside the chip, and "flow" fades in as the chord
+ * lands. The logo holds, then drifts closer as it fades out. The timeline is
+ * in splash_timeline.h. AICAflow plays the sound (splash_audio.c): a fanfare
+ * made by tools/splash_sound.c starts with the first update and runs on the
+ * ARM7 by itself, through a DSP program, its chord landing as the logo does.
  *
  * tools/svg2strips.py turns the SVG into centre-line frames. Each frame, every
  * stroke becomes an opaque core strip (OP list) and a one-pixel alpha feather
@@ -59,6 +59,7 @@ typedef struct {
   splash_view_t view;
   size_t strokes; /* how many strokes to draw: the mark's, or all */
   int32_t fade_q; /* 0 = all background colour, 256 = full colour */
+  int32_t word_q; /* the same for "flow", which fades in later */
   uint32_t bg;    /* the background, 0xRRGGBB */
   float cx, cy;   /* the screen's centre in pixels */
   float width_px; /* the logo's width at zoom 1 */
@@ -73,11 +74,11 @@ static splash_state_t s;
 static inline float depth_z(uint16_t depth) { return s.view.zoom * (1.0f + 0.001f * (float)depth); }
 
 /* A frame's colour carries the stroke's opacity as alpha. It is blended over
- * the background here, and the fade is a further blend towards the
+ * the background here, and the fade, fade_q, is a further blend towards the
  * background: both in one weight, 0 to 256. The result is opaque RGB. */
-static inline uint32_t faded(uint32_t argb) {
+static inline uint32_t faded(uint32_t argb, int32_t fade_q) {
   const uint32_t a = argb >> 24;
-  const int32_t q = (int32_t)(((a + (a >> 7)) * (uint32_t)s.fade_q) >> 8);
+  const int32_t q = (int32_t)(((a + (a >> 7)) * (uint32_t)fade_q) >> 8);
   uint32_t out = 0;
   for (int shift = 0; shift <= 16; shift += 8) {
     const int32_t bg = (int32_t)((s.bg >> shift) & 0xffu);
@@ -137,6 +138,8 @@ static void put_header(const pvr_poly_hdr_t *src) {
 
 static bool visible(void) { return s.active && s.fade_q > 0; }
 
+static inline int32_t stroke_fade(size_t n) { return n >= AICAFLOW_WORD_FIRST ? s.word_q : s.fade_q; }
+
 /* Opaque cores: from one inner edge to the other. Thin strokes at small
  * zooms have no core, only the two feathers meeting in the middle. */
 void afx_splash_draw_opaque(void) {
@@ -154,9 +157,10 @@ void afx_splash_draw_opaque(void) {
       continue;
     }
     const float inner = inner_px / k, z = depth_z(st->depth);
+    const int32_t fade_q = stroke_fade(n);
     const logo_frame_t *f = &aicaflow_frames[st->first];
     for (uint16_t i = 0; i < st->count; i++) {
-      const uint32_t argb = 0xff000000u | faded(f[i].rgb);
+      const uint32_t argb = 0xff000000u | faded(f[i].rgb, fade_q);
       put_vertex(&f[i], inner, z, argb, 0);
       put_vertex(&f[i], -inner, z, argb, i + 1u == st->count);
     }
@@ -181,6 +185,7 @@ void afx_splash_draw_translucent(void) {
     const float inner = fmaxf(0.0f, r_px - 0.5f) / k, outer = (r_px + 0.5f) / k;
     const uint32_t alpha = (uint32_t)(fminf(1.0f, 2.0f * r_px) * 255.0f + 0.5f) << 24;
     const float z = depth_z(st->depth);
+    const int32_t fade_q = stroke_fade(n);
     const logo_frame_t *f = &aicaflow_frames[st->first];
     for (int side = 1; side >= -1; side -= 2) {
       for (uint16_t i = 0; i < st->count; i++) {
@@ -188,7 +193,7 @@ void afx_splash_draw_translucent(void) {
           continue;
         }
         const int last = i + 1u == st->count;
-        const uint32_t rgb = faded(f[i].rgb);
+        const uint32_t rgb = faded(f[i].rgb, fade_q);
         put_vertex(&f[i], (float)side * outer, z, rgb, 0);
         put_vertex(&f[i], (float)side * inner, z, alpha | rgb, last);
       }
@@ -315,6 +320,7 @@ bool afx_splash_update(float seconds) {
   }
   s.strokes = t >= NAME_FROM ? ARRAY_LEN(aicaflow_strokes) : AICAFLOW_MARK_STROKES;
   s.fade_q = t >= s.picture_end ? 0 : (int32_t)(fade * 256.0f + 0.5f);
+  s.word_q = (int32_t)((float)s.fade_q * splash_word_fade(t) + 0.5f);
   if (s.sound) {
     if (s.skipped) {
       const float left = splash_clamp((s.fade_out_end - t) / SKIP_SECONDS, 0.0f, 1.0f);

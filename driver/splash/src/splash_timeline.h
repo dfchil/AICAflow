@@ -1,8 +1,8 @@
 /* The splash's timeline: where the camera is, how faded and how far into the
- * fog the logo is, and whether the name is drawn, at each moment. The sound
- * (tools/splash_sound.c) is timed to it: its pulse train ends as the camera
- * reaches the chip, the A-C-A motif plays while it is close, and the chord
- * lands at 2.0 s with the whole logo. */
+ * fog the logo is, and how much of the name is drawn, at each moment. The
+ * sound (tools/splash_sound.c) is timed to it: its pulse train ends as the
+ * camera reaches the chip, the A-C-A motif plays while it is close, and the
+ * chord lands at 2.0 s with the logo, "flow" fading in with it. */
 #ifndef SPLASH_TIMELINE_H
 #define SPLASH_TIMELINE_H
 
@@ -38,11 +38,12 @@ typedef struct {
 } splash_move_t;
 
 /* The chip alone turns into place from a quarter turn counter-clockwise and
- * far away, and comes close until it nearly fills the screen. The name
+ * far away, and comes close until it nearly fills the screen. "AICA"
  * appears while the camera is that close, out of sight to the right, and is
  * there when the camera pulls back to the whole logo, landing with the
- * fanfare's chord. It holds still while the chord rings, and drifts closer
- * as it fades out (splash_fade_zoom). Times in seconds. */
+ * fanfare's chord; "flow" fades in beside it as the chord rings. The logo
+ * holds still while the chord rings, and drifts closer as it fades out
+ * (splash_fade_zoom). Times in seconds. */
 #define AT(zoom, degrees) {(zoom), (degrees) * (SPLASH_PI / 180.0f), LOGO_CX, LOGO_CY}
 #define AT_MARK(fill, degrees) {SPLASH_MARK_ZOOM(fill), (degrees) * (SPLASH_PI / 180.0f), MARK_CX, MARK_CY}
 static const splash_move_t splash_moves[] = {
@@ -55,6 +56,10 @@ static const splash_move_t splash_moves[] = {
 /* From here on the name is drawn too. The camera is close on the chip, so
  * the name is past the screen's right edge. */
 #define NAME_FROM 1.35f
+/* "flow" fades in over these seconds, from the chord's landing: short, so
+ * the chord's attack lights it. */
+#define WORD_FADE_FROM 2.0f
+#define WORD_FADE_TO 2.25f
 /* A short fade from the background so the first frame does not pop; the
  * fog does the rest of the fade-in. */
 #define FADE_IN_END 0.3f
@@ -91,6 +96,13 @@ static inline float splash_fade(float t, float fade_out_start, float fade_out_en
  * 1): up to SPLASH_MAX_ZOOM, starting gently and speeding up as it fades, so
  * it moves on as it goes. */
 static inline float splash_fade_zoom(float out) { return powf(SPLASH_MAX_ZOOM, out * out); }
+
+/* How far "flow" has faded in: 0 not at all, 1 fully. Fast at first, then
+ * settling, as the chord strikes and rings. */
+static inline float splash_word_fade(float t) {
+  const float u = splash_clamp((t - WORD_FADE_FROM) / (WORD_FADE_TO - WORD_FADE_FROM), 0.0f, 1.0f);
+  return 1.0f - (1.0f - u) * (1.0f - u);
+}
 
 /* Ease in and out. */
 static inline float splash_ease(float u) {
