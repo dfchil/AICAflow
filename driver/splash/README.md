@@ -6,8 +6,9 @@
 AICAflow:
 
 - **Picture:** the chip turns in out of the fog and comes close, then the
-  camera pulls back to the whole logo, the name now beside the chip. It is
-  drawn as anti-aliased vector strips.
+  camera pulls back to the logo, "AICA" now beside the chip, and "flow"
+  fades in with the fanfare's last chord. It is drawn as anti-aliased vector
+  strips.
 - **Sound:** a short fanfare that spells the name in notes, A–C–A, and lands
   on a chord that rings through the DSP's resonators.
 
@@ -167,7 +168,7 @@ compiler, `afx_c_compile_events`, as `afx_demo_assets` does.
 | 1.2 s | The train's last strike rings the DSP's resonators softly. |
 | 1.2–1.7 s | **The motif:** A–C–A in brass, each note panned towards its letter. A note is a detuned pair and the octave below; it scoops up into pitch over 24 ms while its filter opens. |
 | 1.7–2.0 s | **"flow":** an arpeggio up the chord, left to right, then a breath. |
-| 2.0 s | **The landing**, with the logo: the chord with a ninth in 22 brass voices, and a boom falling an octave and a fifth into F0. Both are sent softly into the resonators. |
+| 2.0 s | **The landing**, with the logo, as "flow" fades in: the chord with a ninth in 22 brass voices, and a boom falling an octave and a fifth into F0. Both are sent softly into the resonators. |
 | 2.0–3.9 s | The chord darkens and rings out while the logo holds and fades. |
 
 All of it is NOTE, PATCH and KEYOFF events on raw AICA register words: pitch
@@ -210,7 +211,8 @@ the repository root).
 `LOGO_MAX_PX_PER_UNIT` in the Makefile sets how finely curves are flattened.
 It must cover `SPLASH_MAX_ZOOM` in `src/splash_timeline.h`. The chip, the
 strokes left of `LOGO_MARK_RIGHT`, is flattened for its own close-up:
-`LOGO_MARK_MAX_PX_PER_UNIT` must cover `SPLASH_MARK_MAX_ZOOM`.
+`LOGO_MARK_MAX_PX_PER_UNIT` must cover `SPLASH_MARK_MAX_ZOOM`. "flow", the
+strokes right of `LOGO_WORD_LEFT`, fades in by itself.
 
 To hear the generated flow on its own through the host renderer, with a
 plain room instead of the resonators:

@@ -269,8 +269,9 @@ def build(svg_path, palette, px):
     return strokes, [float(v) for v in root.get("viewBox").split()]
 
 def mark_strokes(strokes, right):
-    """How many strokes, from the first, make up the mark: they lie wholly left of x = right, and
-    all that do come before the rest. Also the mark's box (x, y, w, h), stroke widths included."""
+    """How many strokes, from the first, lie wholly left of x = right; all that do must come before
+    the rest. Also their box (x, y, w, h), stroke widths included. For the mark, and for the
+    strokes before the name's last word."""
     left_of = [all(c[0] + r < right for c, n, side, col in fr) for r, depth, fr in strokes]
     count = left_of.index(False) if False in left_of else len(left_of)
     if count == 0 or any(left_of[count:]):
@@ -281,7 +282,7 @@ def mark_strokes(strokes, right):
     y1 = max(c[1] + r for r, d, fr in strokes[:count] for c, *_ in fr)
     return count, (x0, y0, x1 - x0, y1 - y0)
 
-def emit(strokes, vb, name, px, mark_px, mark):
+def emit(strokes, vb, name, px, mark_px, mark, word_first):
     N = name.upper(); frames = []
     lines = []
     stroke_lines = []
@@ -302,6 +303,8 @@ def emit(strokes, vb, name, px, mark_px, mark):
               f"#define {N}_MARK_STROKES {mark[0]}",
               f"#define {N}_MARK_X {mark[1][0]:.1f}f", f"#define {N}_MARK_Y {mark[1][1]:.1f}f",
               f"#define {N}_MARK_W {mark[1][2]:.1f}f", f"#define {N}_MARK_H {mark[1][3]:.1f}f",
+              f"/* The last word of the name, \"flow\", starts at stroke {N}_WORD_FIRST. */",
+              f"#define {N}_WORD_FIRST {word_first}",
               f"static const logo_frame_t {name}_frames[{len(frames)}] = {{"]
     for c, n, side, argb in frames:
         lines.append(f"  {{{c[0]:.3f}f, {c[1]:.3f}f, {n[0]:.4f}f, {n[1]:.4f}f, "
@@ -322,6 +325,8 @@ if __name__ == "__main__":
                     help="the strokes wholly left of this x are the mark; they must come first")
     ap.add_argument("--mark-max-px-per-unit", type=float, required=True,
                     help="largest zoom the program draws the mark at, alone")
+    ap.add_argument("--word-left", type=float, required=True,
+                    help="the strokes wholly left of this x are the mark and the name's first word; they must come first")
     a = ap.parse_args()
     # The dark-mode palette, made for a dark background, rounded to colours
     # RGB565 holds exactly: the solid strokes show no dither in 16-bit modes.
@@ -333,6 +338,8 @@ if __name__ == "__main__":
     count, box = mark_strokes(strokes, a.mark_right)
     assert mark_strokes(close, a.mark_right)[0] == count
     strokes = close[:count] + strokes[count:]
-    text, nf = emit(strokes, vb, a.name, a.max_px_per_unit, a.mark_max_px_per_unit, (count, box))
+    word_first, _ = mark_strokes(strokes, a.word_left)
+    assert count < word_first < len(strokes)
+    text, nf = emit(strokes, vb, a.name, a.max_px_per_unit, a.mark_max_px_per_unit, (count, box), word_first)
     open(a.out, "w").write(text)
     print(f"{a.name}: {len(strokes)} strokes, {nf} frames")

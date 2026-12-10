@@ -38,10 +38,12 @@ clean:
 # wide: of the whole logo, and of the chip, the mark, alone. The converter
 # flattens curves finely enough for them. They must cover SPLASH_MAX_ZOOM and
 # SPLASH_MARK_MAX_ZOOM in src/splash_timeline.h. The mark is the strokes left
-# of LOGO_MARK_RIGHT.
+# of LOGO_MARK_RIGHT; the name's last word, "flow", is the strokes right of
+# LOGO_WORD_LEFT.
 LOGO_MAX_PX_PER_UNIT := 0.8
 LOGO_MARK_MAX_PX_PER_UNIT := 2.7
 LOGO_MARK_RIGHT := 200
+LOGO_WORD_LEFT := 520
 LOGO_SVG := ../../docs/img/aicaflow.svg
 AICAFORGE_DIR ?= ../../dependencies/AICAforge
 AICAFORGE_FORMAT := $(AICAFORGE_DIR)/dependencies/AICAflow/driver/format
@@ -55,7 +57,7 @@ assets:
 	@mkdir -p $(HOST_BUILD) generated
 	python3 tools/svg2strips.py $(LOGO_SVG) generated/aicaflow_logo.h aicaflow \
 		--max-px-per-unit $(LOGO_MAX_PX_PER_UNIT) --mark-right $(LOGO_MARK_RIGHT) \
-		--mark-max-px-per-unit $(LOGO_MARK_MAX_PX_PER_UNIT)
+		--mark-max-px-per-unit $(LOGO_MARK_MAX_PX_PER_UNIT) --word-left $(LOGO_WORD_LEFT)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I$(AICAFORGE_FORMAT)/include -I$(AICAFORGE_DIR)/src \
 		$(SPLASH_SOUND_SRCS) -lm -o $(HOST_BUILD)/splash_sound
 	$(HOST_BUILD)/splash_sound $(HOST_BUILD)/splash.afb $(HOST_BUILD)/splash.afx

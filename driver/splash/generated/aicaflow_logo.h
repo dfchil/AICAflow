@@ -13,6 +13,8 @@
 #define AICAFLOW_MARK_Y 17.5f
 #define AICAFLOW_MARK_W 165.0f
 #define AICAFLOW_MARK_H 165.0f
+/* The last word of the name, "flow", starts at stroke AICAFLOW_WORD_FIRST. */
+#define AICAFLOW_WORD_FIRST 53
 static const logo_frame_t aicaflow_frames[1116] = {
   {138.000f, 40.000f, -0.0245f, 1.0000f, 0xfff0f0f8u, 0},
   {140.156f, 40.106f, -0.0981f, 0.9964f, 0xfff0f0f8u, 0},
