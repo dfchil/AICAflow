@@ -120,6 +120,13 @@ int afx_dsp_scene_returns(bool enabled) {
     g2_write_32(0xa0702004u, enabled ? g_dsp_return_right : 0);
     return AFX_OK;
 }
+int afx_dsp_scene_coefficient(uint8_t index, int16_t value) {
+    HOST_GUARD(-AFX_BUSY);
+    if (index >= AFX_DSP_COEFFICIENTS || (value & 7)) return -AFX_BAD_COMMAND;
+    if (!g_dsp_scene) return -AFX_BUSY;
+    g2_write_32(0xa0703000u + index * 4u, (uint16_t)value);
+    return AFX_OK;
+}
 int afx_dsp_scene_disable(void) {
     HOST_GUARD(-AFX_BUSY);
     if (!g_dsp_scene && !g_dsp_ring) return -AFX_BUSY;

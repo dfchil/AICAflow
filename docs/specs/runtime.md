@@ -56,7 +56,9 @@ Register fields cover the ordinary AICA channel controls: sample format and
 address, loop points, envelope, pitch, LFO, direct path, filter, mixer level
 and DSP send.
 
-SH4 maintains seek reconstruction and lane state. A DSP scene may
+SH4 maintains seek reconstruction and lane state. It writes the scene
+program's registers itself, at install and for a coefficient changed in
+place, with no command to ARM7. A DSP scene may
 own an external delay-ring allocation without changing the asset ceiling, as
 described in [Memory layout](../memory.md).
 
