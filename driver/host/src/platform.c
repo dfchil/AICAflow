@@ -340,9 +340,41 @@ void afx_host_spu_memset(uintptr_t address, uint32_t value, size_t size) {
     BUS_UNLOCK();
 }
 
+/* For tests: while held, a transfer stays in flight until afx_host_dma_finish(),
+ * and the channel refuses another meanwhile, as a console's does while one runs. */
+static bool g_dma_held, g_dma_busy;
+static struct {
+    const void *source;
+    uintptr_t address;
+    size_t size;
+    afx_host_dma_callback_t callback;
+    void *data;
+} g_dma;
+
+void afx_host_dma_hold(bool hold) { g_dma_held = hold; }
+
+/* Ends the transfer in flight, and any its callback starts. */
+void afx_host_dma_finish(void) {
+    while (g_dma_busy) {
+        g_dma_busy = false;
+        afx_host_spu_memload(g_dma.address, g_dma.source, g_dma.size);
+        if (g_dma.callback) g_dma.callback(g_dma.data);
+    }
+}
+
 int afx_host_spu_dma_transfer(const void *source, uintptr_t address, size_t size, int block,
                               afx_host_dma_callback_t callback, void *data) {
     (void)block;
+    if (g_dma_busy) return -1;
+    if (g_dma_held) {
+        g_dma.source = source;
+        g_dma.address = address;
+        g_dma.size = size;
+        g_dma.callback = callback;
+        g_dma.data = data;
+        g_dma_busy = true;
+        return 0;
+    }
     afx_host_spu_memload(address, source, size);
     if (callback) callback(data);
     return 0;

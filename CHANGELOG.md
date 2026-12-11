@@ -302,6 +302,17 @@ the commit history.
 
 ### Fixed
 
+- A stream that found the sound DMA channel taken by another stream's batch
+  tried again only at its own next call. A program that feeds two streams one
+  after the other each frame calls the second while the first one's transfer
+  still runs, every frame, so the second's data stayed staged: playing caught
+  up with its ring, which was counted as an underrun, and once its staging
+  buffer was full it refused every write. In Sonic Adventure a cutscene's
+  voice over the music played about its first word and then nothing. The end
+  of a stream's batch now starts the batches the channel refused meanwhile,
+  as the end of an upload's transfer already did. The PC backend can hold a
+  transfer in flight for a test (`afx_host_dma_hold()`), and
+  `driver/host/tests/test_stream.c` feeds music and then a voice that way.
 - A program with stream channels linked libgcc's 64-bit division, about
   1 KB on the SH-4, which has only division steps (`div1`) and divides in a
   library routine. `<aicaflow/stream.h>` divided 64-bit numbers in two places:
