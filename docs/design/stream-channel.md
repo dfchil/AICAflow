@@ -27,7 +27,9 @@ upload code reaches it through three function pointers.
 ## Sharing the sound DMA channel
 
 Uploads and streams use the same channel. A stream that finds it taken tries
-again at its next call, and when an upload's transfer ends.
+again at its next call, and when an upload's transfer or another stream's
+batch ends: a program that feeds two streams one after the other calls the
+second while the first one's transfer runs.
 `afx_sample_bank_stream_dma_begin()` waits for a stream's transfers to finish,
 so it can take a few milliseconds while a stream plays.
 
@@ -55,7 +57,9 @@ the console's HDMI audio shows clean tones of the expected pitch, each part
 - DMA chaining from the interrupt, and uploads while a stream plays.
 
 The PC backend's tests (`driver/host/tests/test_stream.c`) run with DMA that
-is immediate.
+is immediate, but for one that holds each transfer in flight until the
+frame's calls are done, so that two streams share the channel as on a
+console.
 
 The firmware starts a stream's channels on the same sample: the NOTEs of one
 tick write their key-on bits, and one register write executes them all. It

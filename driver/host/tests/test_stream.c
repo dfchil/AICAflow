@@ -199,6 +199,63 @@ static void test_adpcm(void) {
     assert(afx_stream_close(stream) == AFX_OK);
 }
 
+void afx_host_dma_hold(bool hold);
+void afx_host_dma_finish(void);
+
+/* Writes what the stream takes of want frames of a tone of a 100-frame
+ * period, to each of its channels. */
+static void feed_tone(afx_stream_t *stream, uint32_t want, double amplitude, uint64_t *phase) {
+    int16_t samples[2048];
+    uint32_t space = afx_stream_space(stream);
+    if (want > space) want = space;
+    assert(want <= 2048);
+    for (uint32_t i = 0; i < want; ++i)
+        samples[i] = (int16_t)lrint(amplitude * sin(2.0 * M_PI * (double)((*phase + i) % 100) / 100.0));
+    const void *const data[2] = { samples, samples };
+    assert(afx_stream_write(stream, data, want) == (int)want);
+    *phase += want;
+}
+
+/* Two streams share the sound DMA channel, music and a voice over it. On a
+ * console a transfer takes a while: here one stays in flight until the
+ * frame's calls are done, so the voice's calls, which come after the
+ * music's, find the channel taken every frame. Its data must move when the
+ * music's transfer ends. */
+static void test_shared_channel(void) {
+    afx_stream_config_t music_config = { .channels = 2, .rate_hz = RATE, .format = AFX_STREAM_PCM16,
+                                         .ring_frames = 4096 };
+    afx_stream_config_t voice_config = { .channels = 1, .rate_hz = RATE / 2,
+                                         .format = AFX_STREAM_PCM16, .ring_frames = 4096 };
+    afx_stream_t *music, *voice;
+    uint64_t music_phase = 0, voice_phase = 0;
+    assert(afx_stream_open(&music_config, &music) == AFX_OK);
+    assert(afx_stream_open(&voice_config, &voice) == AFX_OK);
+    out_frames = 0;
+    feed_tone(music, 2000, 0, &music_phase);
+    feed_tone(voice, 1000, 8000, &voice_phase);
+    assert(afx_stream_start(music) == AFX_OK);
+    assert(afx_stream_start(voice) == AFX_OK);
+    afx_host_dma_hold(true);
+    for (int frame = 0; frame < 60; ++frame) {
+        feed_tone(music, VIDEO_FRAME * 2, 0, &music_phase);
+        feed_tone(voice, VIDEO_FRAME, 8000, &voice_phase);
+        assert(afx_stream_poll(music) >= 0);
+        assert(afx_stream_poll(voice) >= 0);
+        afx_host_dma_finish();
+        render(VIDEO_FRAME);
+    }
+    afx_host_dma_hold(false);
+    double level, change;
+    /* 100 frames at 22050 Hz are 200 output samples. */
+    measure(0, RATE / 2, out_frames, 200, &level, &change);
+    printf("shared channel: voice level %.0f, change over a period %.1f, %u underruns, music %u\n",
+           level, change, afx_stream_underruns(voice), afx_stream_underruns(music));
+    assert(level > 3500 && level < 6500 && change < level / 200);
+    assert(afx_stream_underruns(voice) == 0 && afx_stream_underruns(music) == 0);
+    assert(afx_stream_close(voice) == AFX_OK);
+    assert(afx_stream_close(music) == AFX_OK);
+}
+
 int main(void) {
     assert(afx_init(firmware, sizeof(firmware)) == AFX_OK);
     afx_stream_config_t bad = { .channels = 2, .rate_hz = RATE, .ring_frames = 4100 };
@@ -206,6 +263,7 @@ int main(void) {
     assert(afx_stream_open(&bad, &stream) == -AFX_BAD_BOUNDS && !stream);
     test_pcm16();
     test_adpcm();
+    test_shared_channel();
     afx_shutdown();
     puts("stream checks passed");
     return 0;

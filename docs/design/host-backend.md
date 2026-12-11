@@ -78,7 +78,7 @@ links next to enDjinn's KOS shim without a clash.
 |---|---|
 | `g2_read_32`/`g2_write_32` on `0xa0700000` and `0xa0800000` | register file and RAM under the bus lock |
 | `spu_memload`, `spu_memset` | `memcpy`/`memset` into AICA RAM |
-| `spu_dma_transfer` | `memcpy`, then the callback, before it returns |
+| `spu_dma_transfer` | `memcpy`, then the callback, before it returns; a test can hold one in flight, refusing others, until `afx_host_dma_finish()` |
 | `spu_disable`/`spu_enable` | hold or release the ARM7 reset; disable also keys every channel off |
 | `asic_evt_request_threaded_handler` | a worker thread, or a direct call without threads |
 | `thd_pass`, `thd_sleep` | yield or sleep, and run the ARM7 for a while |

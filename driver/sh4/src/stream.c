@@ -55,6 +55,7 @@ struct afx_stream {
 
 static struct afx_stream g_streams[AFX_STREAM_MAX_OPEN];
 static void stream_dma_complete(void *data);
+static void stream_dma_kick(void);
 
 static bool valid(const afx_stream_t *s) {
     return s >= g_streams && s < g_streams + AFX_STREAM_MAX_OPEN && s->open;
@@ -129,7 +130,8 @@ static int transfer_start(afx_stream_t *s) {
 }
 
 /* A transfer's end: an interrupt on the console, inside spu_dma_transfer() on
- * a PC. The channel is free again here, so the batch's next transfer starts. */
+ * a PC. The channel is free again here, so the batch's next transfer starts,
+ * or after the batch's last, another stream's batch the channel refused. */
 static void stream_dma_complete(void *data) {
     afx_stream_t *s = data;
     if (++s->transfer_index < s->transfer_count) {
@@ -137,6 +139,7 @@ static void stream_dma_complete(void *data) {
         return;
     }
     s->batch_done = true;
+    stream_dma_kick();
 }
 
 static bool stream_dma_active(void) {
@@ -194,7 +197,7 @@ static void batch_start(afx_stream_t *s) {
     s->batch_done = s->batch_stalled = false;
     s->batch_bytes = bytes;
     /* The channel may be taken, by an upload or another stream: try again at
-     * the next call, or when an upload's transfer ends. */
+     * the next call, or when the upload's transfer or the stream's batch ends. */
     if (transfer_start(s)) s->batch_bytes = 0;
 }
 
@@ -204,8 +207,9 @@ static void service(afx_stream_t *s) {
     batch_finish(s); /* A PC's transfer is done at once. */
 }
 
-/* An upload's transfer ended: the channel is free until the upload's next
- * one, which waits while a stream's batch runs. */
+/* An upload's transfer or a stream's batch ended: the channel is free, until
+ * the upload's next transfer, which waits while a stream's batch runs. A
+ * stream in a call of its own moves its data on there. */
 static void stream_dma_kick(void) {
     for (uint32_t i = 0; i < AFX_STREAM_MAX_OPEN; ++i)
         if (g_streams[i].open && !g_streams[i].in_call) batch_start(&g_streams[i]);
