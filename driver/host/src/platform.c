@@ -11,6 +11,8 @@
 #include <aicaflow/protocol.h>
 
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -284,10 +286,8 @@ static void wait_step(void) {
     irq_deliver_inline();
 }
 
-uint32_t afx_host_g2_read_32(uintptr_t address) {
-    BUS_LOCK();
-    aica_t *c = chip();
-    (void)catch_up(c);
+/* One bus access, under the bus lock. */
+static uint32_t bus_read(aica_t *c, uintptr_t address) {
     uint32_t value = 0;
     if (address - SH4_RAM < AICA_RAM_BYTES) {
         const uint8_t *p = c->ram + ((address - SH4_RAM) & ~3u);
@@ -295,15 +295,9 @@ uint32_t afx_host_g2_read_32(uintptr_t address) {
     } else if (address - SH4_REGISTERS < AICA_REG_BYTES) {
         value = aica_reg_read(c, (uint32_t)(address - SH4_REGISTERS));
     }
-    bool line = aica_main_irq(c);
-    BUS_UNLOCK();
-    irq_check(line);
     return value;
 }
-
-void afx_host_g2_write_32(uintptr_t address, uint32_t value) {
-    BUS_LOCK();
-    aica_t *c = chip();
+static void bus_write(aica_t *c, uintptr_t address, uint32_t value) {
     if (address - SH4_RAM < AICA_RAM_BYTES) {
         uint8_t *p = c->ram + ((address - SH4_RAM) & ~3u);
         p[0] = (uint8_t)value; p[1] = (uint8_t)(value >> 8);
@@ -314,12 +308,78 @@ void afx_host_g2_write_32(uintptr_t address, uint32_t value) {
     } else if (address - SH4_REGISTERS < AICA_REG_BYTES) {
         aica_reg_write(c, (uint32_t)(address - SH4_REGISTERS), value);
     }
+}
+
+#if AFX_HOST_G2_LOCK
+/* The library's G2 lock (shim/platform_shim.h) is the bus lock. The checks
+ * hold the library to its side: no lock taken twice, and nothing but raw
+ * accesses and FIFO waits under it. */
+#define G2_STATE ((afx_host_g2_state_t)0x6732u)
+static _Thread_local bool g_g2_held;
+static void g2_misuse(const char *what) {
+    fprintf(stderr, "AICAflow host: %s\n", what);
+    abort();
+}
+#define G2_UNLOCKED(call) \
+    do { if (g_g2_held) g2_misuse(call " under the G2 lock"); } while (0)
+
+afx_host_g2_state_t afx_host_g2_lock(void) {
+    if (g_g2_held) g2_misuse("G2 lock taken twice");
+    BUS_LOCK();
+    g_g2_held = true;
+    (void)catch_up(chip());
+    return G2_STATE;
+}
+
+void afx_host_g2_unlock(afx_host_g2_state_t state) {
+    if (!g_g2_held) g2_misuse("G2 unlock without the lock");
+    if (state != G2_STATE) g2_misuse("G2 unlock with another state than the lock's");
+    g_g2_held = false;
+    bool line = aica_main_irq(chip());
+    BUS_UNLOCK();
+    irq_check(line);
+}
+
+uint32_t afx_host_g2_read_32_raw(uintptr_t address) {
+    if (!g_g2_held) g2_misuse("raw G2 read without the lock");
+    return bus_read(chip(), address);
+}
+
+void afx_host_g2_write_32_raw(uintptr_t address, uint32_t value) {
+    if (!g_g2_held) g2_misuse("raw G2 write without the lock");
+    bus_write(chip(), address, value);
+}
+
+/* Each access reaches the chip at once. */
+void afx_host_g2_fifo_wait(void) {}
+#else
+#define G2_UNLOCKED(call) ((void)0)
+#endif
+
+uint32_t afx_host_g2_read_32(uintptr_t address) {
+    G2_UNLOCKED("g2_read_32");
+    BUS_LOCK();
+    aica_t *c = chip();
+    (void)catch_up(c);
+    uint32_t value = bus_read(c, address);
+    bool line = aica_main_irq(c);
+    BUS_UNLOCK();
+    irq_check(line);
+    return value;
+}
+
+void afx_host_g2_write_32(uintptr_t address, uint32_t value) {
+    G2_UNLOCKED("g2_write_32");
+    BUS_LOCK();
+    aica_t *c = chip();
+    bus_write(c, address, value);
     bool line = aica_main_irq(c);
     BUS_UNLOCK();
     irq_check(line);
 }
 
 void afx_host_spu_memload(uintptr_t address, const void *source, size_t size) {
+    G2_UNLOCKED("spu_memload");
     BUS_LOCK();
     aica_t *c = chip();
     if (address <= AICA_RAM_BYTES && size <= AICA_RAM_BYTES - address)
@@ -328,6 +388,7 @@ void afx_host_spu_memload(uintptr_t address, const void *source, size_t size) {
 }
 
 void afx_host_spu_memset(uintptr_t address, uint32_t value, size_t size) {
+    G2_UNLOCKED("spu_memset");
     BUS_LOCK();
     aica_t *c = chip();
     if (address <= AICA_RAM_BYTES && size <= AICA_RAM_BYTES - address) {
