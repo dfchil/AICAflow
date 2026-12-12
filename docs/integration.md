@@ -247,6 +247,82 @@ the status, rebuild at its position. `afx_song_seek()` restarts a paused song
 at an order position. A song has no AFC, so `afx_instance_seek()` refuses it.
 A scene places a song entry (`AFX_SCENE_SONG`) as it places a flow.
 
+## Streams
+
+A stream (`<aicaflow/stream.h>`) plays sample data that the program produces
+while it plays: decoded music, speech, a movie's sound track. It needs no
+asset. `afx_stream_open()` allocates one ring per channel in AICA RAM, up to
+`AFX_STREAM_MAX_CHANNELS`, and the flow that plays them. The data is PCM16 or
+AICA ADPCM, planar, at 2,000 to 88,200 Hz. At most `AFX_STREAM_MAX_OPEN`
+streams are open at once, and each channel takes one AICA voice.
+
+```c
+#include <aicaflow/stream.h>
+
+afx_stream_t *stream;
+afx_stream_open(&(afx_stream_config_t){.channels = 2, .rate_hz = 44100,
+                                       .format = AFX_STREAM_PCM16}, &stream);
+
+/* Write ahead, then start; what is not written yet plays as silence. */
+const void *const channels[2] = {left, right}; /* one int16_t buffer each */
+afx_stream_write(stream, channels, frames);    /* returns the frames it took */
+afx_stream_start(stream);
+
+/* Once a frame: write as much as afx_stream_space() allows, or, when there is
+ * nothing to write, let staged data drain: */
+afx_stream_poll(stream);
+
+/* At the end of the data: */
+afx_stream_flush(stream);   /* pads the last frames to a whole block */
+/* ... once afx_stream_queued() is 0: */
+afx_stream_close(stream);
+```
+
+`afx_stream_write()` copies the data into staging buffers, and G2 DMA moves
+it to the rings just behind the play position. The play position comes from
+the firmware's timer, so it does not drift from the AICA's sample clock.
+`afx_stream_space()`, `_write()`, `_poll()`, `_flush()`, `_played()`,
+`_queued()` and `_underruns()` take no lock and do not sleep, so a vertical
+blank handler may call them. Make the calls for one stream from one context
+at a time.
+
+If playing catches up with the written data, the ring repeats old data until
+new data arrives, and `afx_stream_underruns()` counts it. `afx_stream_stop()`
+discards what was written, and the next start plays from the beginning.
+`afx_stream_gain()` and `afx_stream_pan()` set the level and the panning, and
+`afx_stream_instance()` gives the playing instance for the `afx_instance_*`
+calls.
+
+Streams and bank uploads share the sound DMA channel.
+`afx_sample_bank_stream_dma_begin()` waits for a stream's transfers to end, so
+it can take a few milliseconds while a stream plays. A program that never
+calls `afx_stream_open()` links none of the stream code.
+[ADX decoding](adx.md) decodes CRI ADX to a stream's PCM16, and the
+[stream design note](design/stream-channel.md) describes how it works and
+what was checked on a console.
+
+## A C library without files
+
+Compile the SH4 library with `-DAFX_NO_FILE_IO` for a C library without
+`fopen()` and `fread()`, such as the Katana SDK's. Such a library has no
+`afx_bank_load_file()` and no `afx_flow_seek_index_load_file()`, and loads
+from memory only: read the files yourself and pass them to
+`afx_bank_load_memory()` and `afx_flow_seek_index_load_memory()`. The two
+functions stay declared in `<aicaflow/bank.h>`, so a call to one fails at link
+time.
+
+When the library is built with its own makefile, pass the option in
+`CFLAGS`, with the makefile's default options. A changed `CFLAGS` does not
+rebuild objects already built, so start from a clean `build/`:
+
+```sh
+make -C driver/sh4 clean
+make -C driver/sh4 CFLAGS="-O2 -g -Wall -Wextra -Werror -std=gnu11 -DAFX_NO_FILE_IO"
+```
+
+A program that compiles the library's sources into its own build defines it
+there.
+
 ## Seek, DSP and player metadata
 
 Seeking requires a matching AFC and a paused music instance. SH4 selects the

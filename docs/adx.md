@@ -113,6 +113,10 @@ an encoder in the test and decoded beside the format's integer decoder.
 `make -C driver adx-check` builds `driver/build/check_adx.elf` for the
 console, which decodes random blocks in the assembly and in the C, prints
 `AFX_ADX PASS` when samples and sums agree, and prints the time each took. It
-has not been run on a console yet. The assembly and the C have been run
-beside each other in an SH-4 instruction model, in the test suite of the game
-port the assembly came from, and agree there bit for bit.
+passed on a console on 12 December 2026. Stereo and mono decoding in the
+assembly gave the C's samples and sums over 200 rounds of random blocks. Both
+then decoded 32,000 stereo block pairs, 23.2 s of 44.1 kHz stereo: the
+assembly took 67 ms and the C 325 ms. That is about 2.9 ms of CPU time per
+second of music in the assembly, or 0.3% of the SH-4, against 14 ms in the C.
+The assembly and the C also agree bit for bit in an SH-4 instruction model,
+in the test suite of the game port the assembly came from.
