@@ -162,6 +162,39 @@ Runtime lane modifiers are persistent SH4-controlled grouping modifiers
 (gain/mute/pan/send/pitch) on authored lane maps. These are distinct from ordinary
 timed PATCH operations in the control stream.
 
+### Pan positions
+
+The AICA pans a voice with DIPAN, which turns one side down in 3 dB steps:
+bits 0–3 hold the steps (0–15), and bit 4 is set for the left. A game's pan
+is usually a position, such as 0–127 with 64 in the centre, and other engines
+(libultra, most mixers) turn it into levels by the equal-power law. Mapping
+the position to steps in a straight line pans much too far near the centre:
+position 80 of 127 is one step by the equal-power law, but four on a straight
+line.
+
+`<aicaflow/pan.h>` (in `driver/include`) does the conversion without floating
+point:
+
+- `afx_pan_steps(position, range)` gives the equal-power level difference of a
+  position from 0 (left) to `range` (right) as signed steps, −15 to 15.
+- `afx_dipan_add(dipan, steps)` moves a DIPAN value by steps, clamped at 15
+  either way. It keeps the bits above the low five, so it works on a whole
+  DISDL/DIPAN register word. `afx_dipan_steps()` reads a DIPAN value as
+  signed steps.
+
+An `AFX_LANE_PAN` value is such a signed step count, which the firmware adds
+to each voice's authored pan, so a game's position can pan a lane directly:
+
+```c
+#include <aicaflow/pan.h>
+
+uint8_t values[32] = {(uint8_t)afx_pan_steps(position, 127)};
+afx_instance_lanes_set(instance, AFX_LANE_PAN, lane, 1u, values);
+```
+
+The functions are inline in the header, and `make check` tests them against
+the floating-point formula (`driver/tests/test_pan.c`).
+
 ## Scenes
 
 An AFS scene file (see [Runtime asset formats](../driver/format/docs/assets.md#afs--scene))

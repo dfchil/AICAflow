@@ -35,7 +35,8 @@
 - C API: [playback](../driver/sh4/include/aicaflow/host.h),
   [banks](../driver/sh4/include/aicaflow/bank.h), [DSP](../driver/sh4/include/aicaflow/dsp.h),
   [streams](../driver/sh4/include/aicaflow/stream.h), [ADX](../driver/sh4/include/aicaflow/adx.h),
-  [splash](../driver/splash/include/aicaflow/splash.h).
+  [splash](../driver/splash/include/aicaflow/splash.h),
+  [pan positions](../driver/include/aicaflow/pan.h).
 - [Driver contract](../driver/CONTRACT.md) and [ARM7 executor](../driver/arm7/README.md).
 
 ## Examples and tools
