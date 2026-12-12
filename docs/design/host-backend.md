@@ -84,6 +84,39 @@ links next to enDjinn's KOS shim without a clash.
 | `thd_pass`, `thd_sleep` | yield or sleep, and run the ARM7 for a while |
 | `timer_ms_gettime64` | the monotonic clock |
 
+### A host on the console's bus can lock it once per command
+
+By default each `afx_host_g2_` access locks the bus by itself, and the
+library's `g2_lock_scoped()` and `g2_fifo_wait()` do nothing. A host that runs
+the library on a Dreamcast with an SDK of its own, rather than KOS, may set
+`AFX_HOST_G2_LOCK=1`. The library then takes the bus once around each run of
+accesses that must not be split, as it does under KOS's `g2_lock_scoped()`: a
+command's sixteen words and its queue head, or a read of the queue's tail. The
+host provides five more functions, which `shim/platform_shim.h` declares with
+their contract:
+
+- `afx_host_g2_lock()` returns with no interrupt handler running, no G2 DMA
+  moving and the bus's FIFO empty. Its result, of type `AFX_HOST_G2_STATE`
+  (`uint32_t` unless the host defines another), is everything
+  `afx_host_g2_unlock()` needs to restore the interrupt mask and the DMA
+  channels that were already suspended.
+- `afx_host_g2_read_32_raw()` and `afx_host_g2_write_32_raw()` are one bus
+  access each, with no lock of their own.
+- `afx_host_g2_fifo_wait()` returns once the bus's FIFO and the AICA's are
+  empty. The library calls it before every eighth word it writes, and
+  sometimes without the lock.
+
+Under the lock the library makes only raw accesses and FIFO waits, and never
+locks again. An SDK whose own access call locks the bus for each word, as
+Shinobi's `syG2Write` does, pays that lock seventeen times for a command
+without this; with it, once. In Sonic Adventure 2's port on a console, that cut
+a command from about 0.1 ms to about 0.03 ms.
+
+`make -C driver/host check` runs the host tests twice, the second time with
+`AFX_HOST_G2_LOCK=1`. There `src/platform.c` makes the lock the bus lock, and
+aborts if the library locks twice, unlocks with another state, or makes any
+but a raw access under it.
+
 ### Who advances the emulator
 
 The AICA keeps time whether or not anyone listens:

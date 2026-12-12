@@ -17,8 +17,10 @@ CFLAGS ?= -O2 -g
 SANITIZE ?= -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 INCLUDES := -Ishim -Iinclude -I../sh4/include -I../include -I../format/include
 # The firmware source copies payloads through word pointers, as its ARM build
-# allows; the host must not reorder those copies.
-DEFS := -D_GNU_SOURCE -DAFX_VALIDATE_ASSETS=$(AFX_VALIDATE_ASSETS) -fno-strict-aliasing
+# allows; the host must not reorder those copies. G2_LOCK_DEFS is set only by
+# check's second pass, below.
+G2_LOCK_DEFS :=
+DEFS := -D_GNU_SOURCE -DAFX_VALIDATE_ASSETS=$(AFX_VALIDATE_ASSETS) -fno-strict-aliasing $(G2_LOCK_DEFS)
 
 LIB_SRCS := emu/aica.c src/firmware.c src/platform.c \
 	../sh4/src/allocator.c ../sh4/src/bank.c ../sh4/src/dma.c ../sh4/src/dsp.c \
@@ -110,7 +112,13 @@ $(TEST_BUILD)/check_%: $(TEST_BUILD)/src/check_%.c tests/host_clock.c tests/kos.
 	$(CC) $(TEST_CFLAGS) -Wno-unused-parameter -Itests -Iinclude -I../sh4/include -I../include -I../format/include \
 		$< tests/host_clock.c $(TEST_BUILD)/libaicaflow_test.a -lm -o $@
 
-check: $(TEST_BUILD)/test_aica $(TEST_BUILD)/test_host $(TEST_BUILD)/test_stream $(addprefix $(TEST_BUILD)/,$(CHECKS))
+# The tests run twice: as the library builds by default, and with
+# AFX_HOST_G2_LOCK=1 (shim/platform_shim.h), where src/platform.c aborts if the
+# library takes the G2 lock twice or makes any but a raw access under it.
+check: check-tests
+	$(MAKE) check-tests TEST_BUILD=build/test-g2lock G2_LOCK_DEFS=-DAFX_HOST_G2_LOCK=1
+
+check-tests: $(TEST_BUILD)/test_aica $(TEST_BUILD)/test_host $(TEST_BUILD)/test_stream $(addprefix $(TEST_BUILD)/,$(CHECKS))
 	$(TEST_BUILD)/test_aica
 	$(TEST_BUILD)/test_host
 	$(TEST_BUILD)/test_stream
@@ -138,4 +146,4 @@ clean:
 	rm -rf build libaicaflow_pc.a libaicaflow_web.a afx_render afx_soundtest
 
 .PRECIOUS: $(TEST_BUILD)/src/%.c $(TEST_BUILD)/src/check_%.c
-.PHONY: all web check web-check clean
+.PHONY: all web check check-tests web-check clean

@@ -17,6 +17,38 @@
 
 uint32_t afx_host_g2_read_32(uintptr_t address);
 void afx_host_g2_write_32(uintptr_t address, uint32_t value);
+
+/* A host on the console's own bus may set AFX_HOST_G2_LOCK to 1. The library
+ * then locks the bus once around each run of accesses that must not be split,
+ * such as a command's words and its queue head, as KOS's g2_lock_scoped() does,
+ * where each afx_host_g2_ call above locks it by itself.
+ *
+ * afx_host_g2_lock() returns with the bus to itself: no interrupt handler runs,
+ * no G2 DMA moves, and the bus's FIFO is empty. What it returns is everything
+ * afx_host_g2_unlock() needs to put back what it found: the interrupt mask, and
+ * which DMA channels were already suspended. AFX_HOST_G2_STATE names its type,
+ * uint32_t unless the host defines another.
+ *
+ * While it holds the lock, the library calls only afx_host_g2_read_32_raw(),
+ * afx_host_g2_write_32_raw() and afx_host_g2_fifo_wait(), and never locks
+ * again. A raw access is one bus access of 32 bits, with no lock of its own.
+ * afx_host_g2_fifo_wait() returns once the bus's FIFO and the AICA's are empty;
+ * the library calls it before every eighth word it writes. It may also call it
+ * without the lock. */
+#ifndef AFX_HOST_G2_LOCK
+#define AFX_HOST_G2_LOCK 0
+#endif
+#if AFX_HOST_G2_LOCK
+#ifndef AFX_HOST_G2_STATE
+#define AFX_HOST_G2_STATE uint32_t
+#endif
+typedef AFX_HOST_G2_STATE afx_host_g2_state_t;
+afx_host_g2_state_t afx_host_g2_lock(void);
+void afx_host_g2_unlock(afx_host_g2_state_t state);
+uint32_t afx_host_g2_read_32_raw(uintptr_t address);
+void afx_host_g2_write_32_raw(uintptr_t address, uint32_t value);
+void afx_host_g2_fifo_wait(void);
+#endif
 void afx_host_spu_disable(void);
 void afx_host_spu_enable(void);
 void afx_host_spu_memload(uintptr_t address, const void *source, size_t size);
