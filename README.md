@@ -10,6 +10,54 @@ SH4 owns AICA RAM, asset validation, bank binding, instances, seeking, live
 controls and DSP scenes. ARM7 schedules prepared commands and writes AICA
 registers.
 
+## Features
+
+- **Music and sound effects from sample banks.** A flow is timed AICA
+  register commands that the ARM7 plays on the AICA's own timer, so it
+  doesn't drift. One flow can take its samples from up to four banks, so a
+  level's music can share a resident core bank instead of copying it.
+- **Songs** play sections in an order and loop back to a loop point with no
+  gap. One section can ring out while the next starts, and instances of one
+  song can overlap. ([Songs](docs/integration.md#songs))
+- **Scenes** load a scene's banks, flows and DSP delay ring into one planned
+  block of AICA RAM and free it again without fragmenting memory. A slot in a
+  scene can be refilled in place, a chunk at a time, while other sounds play.
+  ([Scenes](docs/integration.md#scenes))
+- **Live control** of each playing instance: gain, tempo from 1/16× to 16×,
+  pause, seeking through optional checkpoints, and register patches on
+  running voices. Lane controls set gain, mute, pan, DSP send and pitch for a
+  group of voices.
+  ([Live controls](docs/integration.md#shared-banks-and-live-controls))
+- **DSP effects:** programs built in C from helpers for delay, ping-pong,
+  room reverb, filters, ring modulation and modulated delay. A coefficient,
+  such as a reverb level, can change while the program runs.
+  ([DSP](docs/dsp.md))
+- **Streams** play sound that the program produces while it plays, such as
+  decoded music, speech or a movie's sound track: PCM16 or AICA ADPCM, up to
+  four channels and 88.2 kHz, moved to AICA RAM by G2 DMA.
+  ([Streams](docs/integration.md#streams))
+- **ADX decoding:** CRI ADX music and speech decoded for a stream, in SH-4
+  assembly that takes about 0.3% of the CPU for 44.1 kHz stereo.
+  ([ADX](docs/adx.md))
+- **Equal-power panning** turns a game's pan position into the AICA's pan
+  steps as other engines and mixers do.
+  ([Pan positions](docs/integration.md#pan-positions))
+- **Validated assets:** banks and flows are checked before they can play, and
+  the firmware image is versioned with the host library.
+  ([AFX validation](docs/integration.md#afx-validation))
+- **Off the console too:** a software AICA runs the same library and firmware
+  code on a PC or in a browser, and `afx_render` plays a flow into a WAV.
+  ([Host backend](docs/design/host-backend.md))
+- **A splash screen** with the AICAflow logo and a fanfare, in one call.
+  ([Splash screen](#splash-screen))
+- **Fits other runtimes:** a build without file loads for C libraries without
+  `fopen()`, such as Sega's Katana SDK, and a build without KOS's own sound
+  driver. ([Integration](docs/integration.md))
+- **Tools:** [AICAforge](https://github.com/dfchil/AICAforge) for authoring,
+  a [tuner](docs/tuner.md) that stays on the console and takes assets and DSP
+  programs over the network to audition, and a [sound test](docs/soundtest.md)
+  that plays the same script on the PC and the console for comparison.
+
 ## Playback model
 
 - One sampled-flow model: one AFB plus one AFX. AFX never embeds samples.
@@ -47,8 +95,9 @@ See [Dependencies](docs/dependencies.md) and [Testing](docs/testing.md).
 | `.afc` | Optional seek checkpoints | SH4 RAM only |
 | `.afi` | Optional binary sample catalog | SH4 code only |
 
-Several flows can share one resident bank. A flow always binds to exactly one
-bank; it does not contain samples or look them up by instrument name at runtime.
+Several flows can share one resident bank. A flow binds to one bank, or to up
+to four with `AFX_FLAG_BANKS`; it does not contain samples or look them up by
+instrument name at runtime.
 AFC checkpoints stay in SH4 RAM. See the
 [format reference](driver/format/docs/assets.md) for layouts, bindings and limits.
 
