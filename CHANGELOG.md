@@ -13,9 +13,11 @@ the commit history.
   over. On the SH-4 the decoding runs in assembly (`driver/sh4/src/adx_sh4.s`)
   where the data and outputs are aligned for it, and in C otherwise, to the
   same samples. A program that opens no ADX file links none of it. Checked on
-  the host (`driver/tests/test_adx.c`) and, assembly beside C, in an SH-4
-  instruction model; `make -C driver adx-check` builds the console check,
-  which has not been run on hardware yet (docs/adx.md).
+  the host (`driver/tests/test_adx.c`), assembly beside C in an SH-4
+  instruction model, and on a console on 12 December 2026 with
+  `make -C driver adx-check`. There the assembly gave the C's samples and
+  decoded about 4.8 times as fast: 2.9 ms of CPU time per second of 44.1 kHz
+  stereo (docs/adx.md).
 - The splash screen as a library, `driver/splash` (`libaicaflow_splash.a`,
   `<aicaflow/splash.h>`), for any KOS program that uses AICAflow.
   `afx_splash_run()` plays it, skippable with START or A; `afx_splash_begin()`,
