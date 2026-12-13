@@ -1547,6 +1547,23 @@ static void test_songs(void) {
     assert(!memcmp(ram + afx_asset_addr(song), afm + 128, size - 128));
     assert(afx_mem_stats(&before) == AFX_OK);
     afx_instance_t instance = 0;
+    /* Without room for its runtime block a pool song is refused, and gives
+     * back the channels and the map place it had reserved. */
+    uint32_t fill[64], filled = 0;
+    for (; filled < 64; ++filled) {
+        assert(afx_mem_stats(&during) == AFX_OK);
+        if (during.largest_free_block < AFX_UPLOAD_ALIGN) break;
+        fill[filled] = afx_mem_alloc(during.largest_free_block & ~(AFX_UPLOAD_ALIGN - 1u), AFX_UPLOAD_ALIGN);
+        assert(fill[filled]);
+    }
+    assert(filled && filled < 64);
+    uint64_t channels_before = g_available_channels, map_before = g_map_used[0];
+    uint32_t head_before = queue_head();
+    assert(afx_instance_activate(song, &instance) == -AFX_NO_AICA_RAM && !instance);
+    assert(g_available_channels == channels_before && g_map_used[0] == map_before);
+    assert(queue_head() == head_before);
+    while (filled) assert(afx_mem_free(fill[--filled]) == AFX_OK);
+    assert(afx_mem_stats(&during) == AFX_OK && during.used_bytes == before.used_bytes);
     assert(afx_instance_activate(song, &instance) == AFX_OK);
     queued_cmd_t command = queued(queue_head() - 1);
     afx_activation_t activation;
