@@ -17,7 +17,10 @@ host/firmware ABI are unchanged.
 - The play position is computed from the firmware's timer tick since the
   instance's start tick, 44 output samples to a tick, scaled by the pitch
   word. Both run off the AICA's sample clock. Writing stays one tick behind
-  the computed position, for a late key-on.
+  the computed position, for a late key-on. Each call reads the tick over
+  G2 once at most, and a transfer's completion once for all streams: a call
+  is short against a tick, and an older tick only makes the room to write
+  smaller.
 - An underrun is counted, and writing resumes a few milliseconds ahead of the
   play position. Until then the ring repeats old data.
 
