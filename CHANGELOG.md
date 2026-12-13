@@ -196,6 +196,10 @@ the commit history.
 
 ### Changed
 
+- The SH-4's instance and asset slots are on 32 bytes, the SH-4's cache
+  line. An instance slot is 128 bytes, laid out so that what every call reads
+  fills its first line and the cached status its second. An asset slot is
+  96 bytes, and the asset table comes from `memalign()`.
 - A DSP scene's disable no longer zeroes its delay ring. The ring is freed
   as it is, and the next enable initializes its own ring as before. The
   ARM spent 40 ms clearing a 128 KiB ring word by word; on a console in

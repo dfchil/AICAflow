@@ -28,7 +28,9 @@ typedef struct {
     uint32_t addr; /* Absolute AICA byte address of an allocator block. */
     uint32_t size; /* Block length in bytes. */
 } afx_block_t;
-typedef struct {
+/* On 32 bytes, the SH-4's cache line: a slot starts a line, and the table
+ * comes from alloc_aligned. */
+typedef struct __attribute__((aligned(32))) {
     bool live; /* Asset handle is available for use. */
     bool retired; /* Slot cannot be reused because its generation would wrap. */
     bool flow; /* Asset contains an executable AFX flow. */
@@ -57,7 +59,7 @@ typedef struct {
     uint32_t loop_index; /* A song's loop index; AFX_SONG_NO_LOOP for a flow or a song that ends. */
 } afx_asset_slot_t;
 #if defined(__sh__)
-_Static_assert(sizeof(afx_asset_slot_t) == 84, "SH-4 asset bookkeeping size");
+_Static_assert(sizeof(afx_asset_slot_t) == 96, "SH-4 asset bookkeeping size: 84 bytes on 32");
 #endif
 /* The banks of slots 1 and up of one AFX_FLAG_BANKS flow; slot 0 is the
  * asset's bank. Only such flows have a record, so asset slots keep their size. */
@@ -73,7 +75,9 @@ typedef struct {
 static inline uint16_t afx_next_instance_generation(uint16_t generation) {
     return generation == UINT16_MAX ? 1u : (uint16_t)(generation + 1u);
 }
-typedef struct {
+/* On 32 bytes, the SH-4's cache line, in lines: what every call and
+ * host_events read first, then the cached status, then the ended one. */
+typedef struct __attribute__((aligned(32))) {
     bool live; /* Instance handle is allocated. */
     bool pending; /* Waiting for a lifecycle/rebuild command observation. */
     bool recycling; /* Waiting for RECYCLE acknowledgement before releasing the slot. */
@@ -81,20 +85,22 @@ typedef struct {
     bool recycle_refused; /* The firmware refused RECYCLE; do not ask again. */
     uint8_t ending; /* AFX_CMD_STOP or AFX_CMD_PAUSE asked for and not yet acknowledged; 0 for none. */
     bool ending_queued; /* That command is in the ring; false while a full ring holds it back. */
-    uint16_t generation; /* Generation encoded in the instance handle. */
-    uint32_t asset_index; /* Index of the retained flow in g_assets. */
-    uint32_t map_addr; /* Absolute AICA byte address of the uploaded channel map. */
-    uint32_t staging_addr; /* Temporary AICA restore-state allocation; zero when absent. */
-    uint32_t runtime_addr; /* A pool song's runtime block (AFX_SONG_RUNTIME_BYTES); zero otherwise. */
-    uint32_t start_tick; /* Initial scheduled start time in hardware timer ticks. */
-    uint32_t observed_epoch; /* Last stable publication read; reset with the slot. */
     uint8_t required_channels; /* Number of local channels owned by this instance. */
+    uint16_t generation; /* Generation encoded in the instance handle. */
     uint8_t map_arena; /* Index of the channel-map arena containing this map. */
     uint8_t map_offset; /* Byte offset within that channel-map arena. */
+    uint32_t asset_index; /* Index of the retained flow in g_assets. */
+    uint32_t map_addr; /* Absolute AICA byte address of the uploaded channel map. */
+    uint32_t observed_epoch; /* Last stable publication read; reset with the slot. */
     uint64_t channel_mask; /* Bit n marks physical AICA channel n owned by this instance. */
     afx_instance_status_t status; /* Latest accepted ARM7 observation, cached on SH-4. */
     afx_instance_status_t ended; /* The status it ended with, while RECYCLE is acknowledged. */
+    uint32_t staging_addr; /* Temporary AICA restore-state allocation; zero when absent. */
+    uint32_t runtime_addr; /* A pool song's runtime block (AFX_SONG_RUNTIME_BYTES); zero otherwise. */
+    uint32_t start_tick; /* Initial scheduled start time in hardware timer ticks. */
 } afx_instance_slot_t;
+_Static_assert(offsetof(afx_instance_slot_t, status) == 32 && offsetof(afx_instance_slot_t, ended) == 64 &&
+               sizeof(afx_instance_slot_t) == 128, "instance slot lines");
 
 extern uint32_t g_dynamic_base, g_asset_limit;
 extern afx_block_t *g_free_blocks, *g_allocs;

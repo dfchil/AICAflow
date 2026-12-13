@@ -1,5 +1,19 @@
 #include "host_internal.h"
+#include <stdlib.h>
+#include <string.h>
+#if defined(__sh__)
+#include <malloc.h>
+#endif
 
+/* A table of items on 32 bytes, the SH-4's cache line: KOS's malloc gives
+ * 8. Shinobi programs supply memalign. */
+static void *alloc_aligned(size_t bytes) {
+#if defined(__sh__)
+    return memalign(32, bytes);
+#else
+    return aligned_alloc(32, bytes);
+#endif
+}
 static bool grow(void **storage, uint32_t *capacity, uint32_t need, size_t item) {
     if (need <= *capacity) return true;
     uint32_t next = *capacity ? *capacity : 16;
@@ -8,7 +22,13 @@ static bool grow(void **storage, uint32_t *capacity, uint32_t need, size_t item)
         next *= 2u;
     }
     if ((size_t)next > SIZE_MAX / item) return false;
-    void *grown = realloc(*storage, (size_t)next * item);
+    void *grown;
+    if (item & 31u) {
+        grown = realloc(*storage, (size_t)next * item);
+    } else if ((grown = alloc_aligned((size_t)next * item))) {
+        if (*capacity) memcpy(grown, *storage, (size_t)(*capacity) * item);
+        free(*storage);
+    }
     if (!grown) return false;
     memset((uint8_t *)grown + (size_t)(*capacity) * item, 0,
            (size_t)(next - *capacity) * item);
