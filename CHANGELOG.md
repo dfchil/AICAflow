@@ -196,6 +196,11 @@ the commit history.
 
 ### Changed
 
+- A DSP scene's disable no longer zeroes its delay ring. The ring is freed
+  as it is, and the next enable initializes its own ring as before. The
+  ARM spent 40 ms clearing a 128 KiB ring word by word; on a console in
+  Sonic Adventure's port each disable now takes 3.4 to 4.2 ms, and a stage
+  load that changes scene about 30 ms less.
 - `afx_render` takes a flow's or song's banks, one file for each bank slot
   (up to four, `AFX_FLAG_BANKS`), in any order: each fills the slot whose
   identity it carries, and a missing or extra bank is an error. A flow without

@@ -123,13 +123,16 @@ body = body.replace("AICA_RAM(activate->image_base + table + slot * 4u)",
                     "((uintptr_t)image_bytes + activate->image_base - STREAM_BASE + table + slot * 4u)")
 checks = r'''
 int main(void) {
-    /* All supported sizes, at a non-top address; disable resets ownership. */
+    /* All supported sizes, at a non-top address; disable resets ownership.
+     * Enable clears the new ring once; disable leaves the old one as it is. */
     status.asset_limit = AFX_ASSET_MAX;
     for (unsigned code = 0; code < 4; ++code) {
         uint32_t bytes = AFX_DSP_MIN_BYTES << code;
         afx_dsp_payload_t ring = {.ring_address = 0x1800, .ring_bytes = bytes};
+        uint32_t cleared = ring_clears;
         dsp_control(AFX_CMD_DSP_ENABLE, AFX_DSP_SCENE_REFERENCE, 1, 1, (const uint8_t *)&ring);
         assert(status.dsp_result == AFX_OK && dsp_owner == AFX_DSP_SCENE_REFERENCE);
+        assert(ring_clears == cleared + 1);
         assert(dsp_delay_bytes == bytes && dsp_delay_base == 0x1800);
         assert(ring_register == ((code << 13) | 3));
         assert(asset_range(0x1000, 0x800) && !asset_range(0x1000, 0x801));
@@ -141,6 +144,7 @@ int main(void) {
         ring = (afx_dsp_payload_t){0};
         dsp_control(AFX_CMD_DSP_DISABLE, AFX_DSP_SCENE_REFERENCE, 3, 1, (const uint8_t *)&ring);
         assert(status.dsp_result == AFX_OK && !dsp_delay_bytes && !dsp_delay_base && !dsp_owner);
+        assert(ring_clears == cleared + 1);
         dsp_control(AFX_CMD_DSP_DISABLE, AFX_DSP_SCENE_REFERENCE, 4, 1, (const uint8_t *)&ring);
         assert(status.dsp_result == AFX_OK); /* Retry after a lost acknowledgement. */
     }
@@ -152,7 +156,7 @@ int main(void) {
     assert(dsp_delay_base == 0x1800 && dsp_delay_bytes == AFX_DSP_MIN_BYTES);
     afx_dsp_payload_t stop_ring = {0};
     dsp_control(AFX_CMD_DSP_DISABLE, AFX_DSP_SCENE_REFERENCE, 6, 1, (const uint8_t *)&stop_ring);
-    assert(status.dsp_result == AFX_OK && ring_clears == clears + 1);
+    assert(status.dsp_result == AFX_OK && ring_clears == clears);
     clears = dsp_writes;
     dsp_control(AFX_CMD_DSP_DISABLE, AFX_DSP_SCENE_REFERENCE, 7,
                 1u | AFX_DSP_FLAG_HOST_INIT, (const uint8_t *)&stop_ring);

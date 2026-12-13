@@ -88,7 +88,9 @@ static void dsp_disable(void) {
     for (uint32_t word = 0; word < 256u; ++word) dsp_write(0x4000u + word * 4u, 0);
     for (uint32_t word = 0; word < 64u; ++word) dsp_write(0x4400u + word * 4u, 0);
     for (uint32_t word = 0; word < 16u; ++word) dsp_write(0x4580u + word * 4u, 0);
-    dsp_clear_delay();
+    /* The ring is left as it is: the SH4 frees it, and the next enable
+     * initializes its own ring, here or in blocks from the SH4. Zeroing it
+     * word by word took the ARM 40 ms for a 128 KiB ring. */
     dsp_write(0x2804u, 0);
     dsp_delay_base = dsp_delay_bytes = 0;
     dsp_owner = 0;
