@@ -117,6 +117,14 @@ slot after an overflow), reads those records and unmasks. A record published
 before the clear is visible to those reads; one published after it raises the
 interrupt again, which arrives on unmask.
 
+Every read is a G2 access, so the worker reads no more than a report needs. Of
+the ring it reads the words that hold the new events, one for most interrupts.
+Of a record that says the instance runs or is parked as before, or that the
+slot is free, it reads the epoch, reference, state, sequence and result, and
+the epoch again: six reads. A record with a new loop count, a pause, an end
+or a result other than OK it reads whole, nine reads, since those report a
+position, a deadline or a detail.
+
 When a record shows an instance DONE or ERROR, the worker frees its channels,
 as the ARM7 keeps no context for it, and queues RECYCLE; when the FREE
 acknowledgement arrives, it frees the instance's map and slot and calls the end
@@ -132,9 +140,10 @@ RECYCLE, since the ARM7 reads it until the STOP. When the queue is full, the
 host holds a STOP or PAUSE back and queues it before the next command, or when
 the worker next runs.
 
-`afx_instance_status()` has state, sequence and result as last reported, but a
-RUNNING instance's position, deadline and detail only as of its last news.
-`afx_instance_refresh()` reads one record now. The program must not hook
+`afx_instance_status()` has state, sequence and result as last reported, but
+position, deadline and detail only as of the instance's last loop, pause, end
+or refused command, and zero before any.
+`afx_instance_refresh()` reads one record whole now. The program must not hook
 `ASIC_EVT_SPU_IRQ` or MCIEB bit 5 itself.
 
 The states are FREE, RUNNING, PAUSED, PARKED, DONE and ERROR. An IPC command

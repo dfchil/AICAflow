@@ -216,6 +216,17 @@ the commit history.
   scripted clock (`driver/tests/test_stream_clock.c`): 139 readings in 9 s of
   13,000 calls, a reading in each call on a timer 5 % or more off, and the
   played count never ahead on any.
+- A report from the firmware costs the SH-4 fewer G2 reads: 10 instead of 16
+  for an instance that started or was recycled, 13 for one that ended. The
+  interrupt's thread reads only the words of the event ring that hold new
+  events, one for most interrupts, where it read all four. It takes a record
+  that says an instance runs, is parked or is free without its position,
+  deadline and detail; a loop, a pause, an end and a refused command still
+  bring them, and `afx_instance_refresh()` reads them on request. So
+  `afx_instance_status()` no longer has the position an instance started at:
+  it has zero there until one of those. The thread also looks only at the
+  slots with news, and a new instance's slot is found, without reading each
+  of the 64.
 - A DSP scene's disable no longer zeroes its delay ring. The ring is freed
   as it is, and the next enable initializes its own ring as before. The
   ARM spent 40 ms clearing a 128 KiB ring word by word; on a console in

@@ -17,26 +17,45 @@
 
 static void test_observation_cache(void) {
     uint32_t epoch = 0;
-    afx_instance_status_t status;
+    afx_instance_status_t status = {0};
     unsigned reads = observed_reads;
-    assert(!read_observed(63, &epoch, &status));
+    assert(!read_observed(63, &epoch, &status, false));
     assert(observed_reads - reads == 1);
     observed(63, 64, AFX_RUNNING, 1, AFX_OK);
-    reads = observed_reads;
-    assert(read_observed(63, &epoch, &status) && status.state == AFX_RUNNING);
-    assert(observed_reads - reads == 9);
-    reads = observed_reads;
-    assert(!read_observed(63, &epoch, &status));
-    assert(observed_reads - reads == 1);
     uint8_t *record = ram + AFX_OBSERVED_ADDR + 63 * sizeof(afx_observed_t);
+    afx_write32(record + 20, 0x40); /* Its position. */
+    reads = observed_reads;
+    /* Running: epoch, four fields, epoch; its position is not read. */
+    assert(read_observed(63, &epoch, &status, false) && status.state == AFX_RUNNING);
+    assert(observed_reads - reads == 6 && status.position == 0);
+    reads = observed_reads;
+    assert(!read_observed(63, &epoch, &status, false));
+    assert(observed_reads - reads == 1);
+    /* On request, the whole record: epoch, seven fields, epoch. */
+    epoch = 1;
+    reads = observed_reads;
+    assert(read_observed(63, &epoch, &status, true) && status.position == 0x40);
+    assert(observed_reads - reads == 9);
     afx_write32(record, 3); /* In-progress publication must not enter the cache. */
-    assert(!read_observed(63, &epoch, &status) && epoch == 2);
+    assert(!read_observed(63, &epoch, &status, false) && epoch == 2);
+    /* An end is read whole, and so are a loop and a refused command. */
     observed(63, 64, AFX_DONE, 2, AFX_OK);
-    assert(read_observed(63, &epoch, &status) && status.state == AFX_DONE);
+    afx_write32(record + 28, 7);
+    reads = observed_reads;
+    assert(read_observed(63, &epoch, &status, false) && status.state == AFX_DONE);
+    assert(observed_reads - reads == 9 && status.detail == 7);
+    observed(63, 64, AFX_RUNNING | (1u << AFX_STATE_LOOPS_SHIFT), 2, AFX_OK);
+    afx_write32(record + 20, 0x80);
+    assert(read_observed(63, &epoch, &status, false) && status.loops == 1 && status.position == 0x80);
+    observed(63, 64, AFX_RUNNING | (1u << AFX_STATE_LOOPS_SHIFT), 3, AFX_BAD_COMMAND);
+    afx_write32(record + 28, 9);
+    assert(read_observed(63, &epoch, &status, false) && status.detail == 9);
     afx_write32(record, UINT32_MAX - 1u);
-    assert(read_observed(63, &epoch, &status));
-    observed(63, 0, AFX_FREE, 3, AFX_OK); /* Epoch rollover to zero. */
-    assert(read_observed(63, &epoch, &status) && epoch == 0);
+    assert(read_observed(63, &epoch, &status, false));
+    observed(63, 0, AFX_FREE, 4, AFX_OK); /* Epoch rollover to zero. */
+    reads = observed_reads;
+    assert(read_observed(63, &epoch, &status, false) && epoch == 0);
+    assert(observed_reads - reads == 6);
 }
 
 /* Status arrives by interrupt and AICAflow's event thread takes it: the
@@ -73,6 +92,7 @@ static void live_slot(uint32_t index, afx_instance_t *out) {
     afx_instance_slot_t *slot = &g_instances[index];
     memset(slot, 0, sizeof(*slot));
     slot->live = true;
+    g_live_slots |= UINT64_C(1) << index;
     slot->generation = 1;
     *out = AFX_MAKE_HANDLE(index, 1);
 }
@@ -85,13 +105,14 @@ static void test_events(void) {
     afx_set_end_callback(on_end, &ended_calls);
     live_slot(5, &ev_instance);
     live_slot(6, &ev_other);
-    unsigned reads = observed_reads, runs = worker_runs;
+    unsigned reads = observed_reads, runs = worker_runs, events = event_reads;
     irq_run_worker();
     assert(observed_reads == reads && worker_runs == runs); /* No news, no work. */
-    /* One record read for one event: epoch, seven fields, epoch. */
+    /* One record read for one event, and the one word of the ring that holds
+     * it: epoch, four fields, epoch. A running record's position is left. */
     observed(5, ev_instance, AFX_RUNNING, 1, AFX_OK);
     irq_run_worker();
-    assert(observed_reads - reads == 9);
+    assert(observed_reads - reads == 6 && event_reads - events == 1);
     assert(afx_instance_status(ev_instance, &status) == AFX_OK && status.state == AFX_RUNNING);
     /* A position-only republish is not news; refresh reads it on request. */
     reads = observed_reads;
@@ -144,15 +165,29 @@ static void test_events(void) {
     observed(6, ev_other, AFX_RUNNING, 4, AFX_OK);
     irq_run_worker();
     assert(afx_instance_status(ev_instance, &status) == AFX_OK && status.sequence == 4);
+    /* Events on both sides of the ring's end: the two words that hold them. */
+    uint32_t sequence = 5;
+    while (afx_read32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_head)) % AFX_EVENT_CAPACITY !=
+           AFX_EVENT_CAPACITY - 1u) {
+        observed(6, ev_other, AFX_RUNNING, sequence++, AFX_OK);
+        irq_run_worker();
+    }
+    events = event_reads;
+    observed(5, ev_instance, AFX_RUNNING, sequence, AFX_OK);
+    observed(6, ev_other, AFX_RUNNING, sequence + 1u, AFX_OK);
+    irq_run_worker();
+    assert(event_reads - events == 2);
+    assert(afx_instance_status(ev_instance, &status) == AFX_OK && status.sequence == sequence);
+    assert(afx_instance_status(ev_other, &status) == AFX_OK && status.sequence == sequence + 1u);
     /* More news than the ring holds: every live record is read again. */
     for (uint32_t i = 0; i < AFX_EVENT_CAPACITY + 2u; ++i)
-        observed(i & 1u ? 5 : 6, i & 1u ? ev_instance : ev_other, AFX_RUNNING, 10 + i, AFX_OK);
+        observed(i & 1u ? 5 : 6, i & 1u ? ev_instance : ev_other, AFX_RUNNING, 100 + i, AFX_OK);
     assert(afx_read32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_overflows)) == 2);
     irq_run_worker();
-    assert(afx_instance_status(ev_instance, &status) == AFX_OK && status.sequence == 10 + AFX_EVENT_CAPACITY + 1u);
-    assert(afx_instance_status(ev_other, &status) == AFX_OK && status.sequence == 10 + AFX_EVENT_CAPACITY);
+    assert(afx_instance_status(ev_instance, &status) == AFX_OK && status.sequence == 100 + AFX_EVENT_CAPACITY + 1u);
+    assert(afx_instance_status(ev_other, &status) == AFX_OK && status.sequence == 100 + AFX_EVENT_CAPACITY);
     /* A refused recycle is not asked again. */
-    observed(6, ev_other, AFX_DONE, 40, AFX_OK);
+    observed(6, ev_other, AFX_DONE, 200, AFX_OK);
     irq_run_worker();
     command = queued(queue_head() - 1);
     assert(command.opcode == AFX_CMD_RECYCLE && command.reference == ev_other);
@@ -161,9 +196,24 @@ static void test_events(void) {
     observed(6, ev_other, AFX_ERROR, command.sequence, AFX_BUSY);
     irq_run_worker();
     assert(queue_head() == head && g_instances[6].recycle_refused && !g_instances[6].pending);
+    /* A full ring holds an ended instance's RECYCLE back; the next interrupt
+     * sends it, whichever slot that interrupt is about. */
+    while (enqueue(AFX_CMD_INSTANCE_GAIN, ev_instance, 1, 0, NULL, 0) == AFX_OK) {}
+    head = queue_head();
+    observed(5, ev_instance, AFX_DONE, 300, AFX_OK);
+    irq_run_worker();
+    assert(queue_head() == head && g_instances[5].recycle_wanted && !g_instances[5].recycling);
+    drain_queue();
+    observed(6, ev_other, AFX_RUNNING, 400, AFX_OK);
+    irq_run_worker();
+    command = queued(queue_head() - 1);
+    assert(queue_head() == head + 1u && command.opcode == AFX_CMD_RECYCLE && command.reference == ev_instance);
+    assert(g_instances[5].recycling && !g_instances[5].recycle_wanted && !g_recycles_held);
+    drain_queue();
     afx_set_end_callback(NULL, NULL);
     memset(&g_instances[5], 0, sizeof(g_instances[5]));
     memset(&g_instances[6], 0, sizeof(g_instances[6]));
+    g_live_slots &= ~(UINT64_C(3) << 5);
 }
 static void test_bounded_bank_upload(void) {
     const uint32_t bytes = 2u * 65536u + 17u;

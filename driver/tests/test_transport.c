@@ -15,7 +15,7 @@ static uint8_t dsp_registers[0x4000];
 static int running, boot_ok = 1;
 static unsigned resets;
 static uint32_t asset_base;
-static unsigned asset_reads, observed_reads, tail_reads, clock_reads;
+static unsigned asset_reads, observed_reads, tail_reads, clock_reads, event_reads;
 /* The millisecond timer steps by clock_step at each call. */
 static uint64_t clock_ms, clock_step = 100;
 static const void *dma_source;
@@ -185,6 +185,8 @@ uint32_t g2_read_32(uintptr_t address) {
         ++asset_reads;
     if (address - 0xa0800000 == AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail)) ++tail_reads;
     if (address - 0xa0800000 == AFX_STATUS_ADDR + offsetof(afx_status_t, timer_ticks)) ++clock_reads;
+    if (address - 0xa0800000 >= AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, events) &&
+        address - 0xa0800000 < AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands)) ++event_reads;
     return afx_read32(ram + (address - 0xa0800000));
 }
 void g2_write_32(uintptr_t address, uint32_t value) {
