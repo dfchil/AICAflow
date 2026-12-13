@@ -5,7 +5,12 @@
 #include <aicaflow/limits.h>
 #include <aicaflow/result.h>
 
-/* ABI 15: a command is 32 bytes, an 8-byte header and a 24-byte payload,
+/* ABI 16: a command is as many words as it has to say, eight at most, and
+ * the host writes no more of the ring's entry: STOP, PAUSE and RECYCLE are
+ * two, INSTANCE_GAIN and INSTANCE_TEMPO carry their value where the others
+ * have a sequence, and a PATCH of one field is two words as well
+ * (AFX_PATCH_SINGLE); a PATCH of more has its channel and mask in one word
+ * and up to 10 values. ABI 15: a command is 32 bytes, an 8-byte header and a 24-byte payload,
  * and the ring holds 64 of them; ACTIVATE packs its fields into bits, with
  * the low 16 bits of its start tick; a PATCH carries up to 8 values and a
  * LANE_SET 16 lanes; the status block is 96 bytes, so that the observed
@@ -22,7 +27,7 @@
  * bank-relative playback, compact state and allocated DSP rings.
  * Firmware/host must match.
  * Shared with the assembler and linker. All wire integers are LE. */
-#define AFX_ABI_VERSION 15
+#define AFX_ABI_VERSION 16
 #define AFX_FIRMWARE_MAGIC 0x32524641
 #define AFX_STATUS_MAGIC 0x32534641
 #define AFX_LAYOUT_ID 0x20261213
@@ -137,14 +142,30 @@ typedef struct {
     uint32_t stack_base; /* Lowest reserved stack byte address in AICA RAM. */
 } afx_firmware_info_t;
 
+/* An entry of the command ring. A command is its first words: the host
+ * writes as many as the command has and the firmware reads no more, so the
+ * words after them are what an earlier command left there.
+ *   STOP, PAUSE, RECYCLE         word, sequence
+ *   INSTANCE_GAIN, _TEMPO        word, value
+ *   PATCH with AFX_PATCH_SINGLE  word, value (AFX_PATCH_SINGLE_WORD)
+ *   PATCH                        word, sequence, target, a word for each two values
+ *   DSP_ENABLE, DSP_DISABLE      word, sequence, afx_dsp_payload_t
+ *   REBUILD                      word, sequence, afx_rebuild_payload_t
+ *   LANE_SET                     word, sequence, first_lane, mask, the values' words up to the mask's last lane
+ *   ACTIVATE                     word, sequence, six words (afx_activation_pack) */
 typedef struct {
     uint32_t word; /* AFX_CMD_WORD: opcode, flags and reference. */
-    uint32_t sequence; /* Host-assigned command sequence for completion matching. */
-    union { /* Opcode-specific payload; unused bytes are zero. */
+    union {
+        uint32_t sequence; /* Host-assigned command sequence for completion matching. */
+        uint32_t value; /* Of a command that reports nothing under a sequence of its own. */
+    };
+    union { /* Opcode-specific payload. */
         uint8_t payload[AFX_CMD_PAYLOAD_BYTES];
         uint32_t payload_words[AFX_CMD_PAYLOAD_WORDS]; /* Little-endian, as both CPUs. */
     };
 } afx_cmd_t;
+/* The words of a command with payload_bytes of payload. */
+#define AFX_CMD_WORDS(payload_bytes) (2u + ((payload_bytes) + 3u) / 4u)
 /* A command's first word: the AFX_CMD_* opcode in bits 0-3, its options in
  * bits 4-7, and its reference: the handle's index + 1 in bits 8-15 and its
  * generation in bits 16-31. AFX_CMD_DSP_SLOT stands for
@@ -234,35 +255,41 @@ typedef struct {
 #define AFX_SONG_LANES_OFFSET 288u
 #define AFX_SONG_RUNTIME_BYTES(lanes) (AFX_SONG_LANES_OFFSET + ((lanes) ? 5u * 64u : 0u))
 /* The values one PATCH carries; the host sends a larger patch as two. */
-#define AFX_PATCH_VALUES 8u
+#define AFX_PATCH_VALUES 10u
 typedef struct {
-    uint8_t local_channel; /* Local channel index within the instance. */
-    uint8_t reserved[3]; /* Must be zero. */
-    uint32_t mask; /* AFX_PATCH_FIELD_MASK subset selecting register words, AFX_PATCH_VALUES at most. */
+    uint32_t target; /* AFX_PATCH_TARGET: the local channel and the mask of AFX_PATCH_FIELD_MASK's fields, AFX_PATCH_VALUES at most. */
     uint16_t values[AFX_PATCH_VALUES]; /* Selected 16-bit register values in ascending field order. */
 } afx_patch_payload_t;
+#define AFX_PATCH_TARGET(local_channel, mask) (((uint32_t)(local_channel) << 24) | (mask))
+#define AFX_PATCH_TARGET_CHANNEL(target) ((target) >> 24)
+#define AFX_PATCH_TARGET_MASK(target) ((target) & 0xffffffu)
+/* The bytes of a PATCH's payload with count values. */
+#define AFX_PATCH_BYTES(count) (4u + (((count) + 1u) & ~1u) * 2u)
+/* A PATCH of one field, with this in the command's flags, has no sequence
+ * and no payload: its second word is the channel, the field and the value.
+ * What the firmware refuses of it, it reports under the sequence the
+ * instance's record has. */
+#define AFX_PATCH_SINGLE 1u
+#define AFX_PATCH_SINGLE_WORD(local_channel, field, value) \
+    (((uint32_t)(local_channel) << 24) | ((uint32_t)(field) << 16) | (value))
+#define AFX_PATCH_SINGLE_CHANNEL(word) ((word) >> 24)
+#define AFX_PATCH_SINGLE_FIELD(word) (((word) >> 16) & 0xffu)
+#define AFX_PATCH_SINGLE_VALUE(word) ((word) & 0xffffu)
 typedef struct {
     uint32_t states_address; /* Absolute AICA byte address of temporary restore records. */
     uint32_t state_count; /* Number of afx_restore_channel_t records. */
     uint32_t stream_position; /* Resume byte offset relative to the uploaded AFX image. */
     uint32_t remaining_wait; /* Authored ticks left before the next instruction, not song position. */
     uint32_t next_deadline; /* Hardware timer deadline at which restored execution resumes. */
-    uint32_t reserved[1]; /* Must be zero. */
 } afx_rebuild_payload_t;
 typedef afx_checkpoint_channel_t afx_restore_channel_t;
 typedef struct {
     uint32_t ring_address; /* Allocated, 2 KiB-aligned AICA ring base; zero without a ring. */
-    uint32_t ring_bytes; /* 0, 16, 32, 64 or 128 KiB. */
-    uint32_t reserved[4]; /* Must be zero; DISABLE requires an entirely zero payload. */
+    uint32_t ring_bytes; /* 0, 16, 32, 64 or 128 KiB; DISABLE requires both zero. */
 } afx_dsp_payload_t;
-typedef struct {
-    uint32_t gain; /* Linear instance gain, 0=silent and 255=unity. */
-    uint32_t reserved[5]; /* Must be zero. */
-} afx_gain_payload_t;
-typedef struct {
-    uint32_t period_q8_8; /* Hardware ticks per authored tick in Q8.8; 256=normal, 16..4096. */
-    uint32_t reserved[5]; /* Must be zero. */
-} afx_tempo_payload_t;
+/* INSTANCE_GAIN's value is the linear instance gain, 0=silent and 255=unity;
+ * INSTANCE_TEMPO's is the hardware ticks per authored tick in Q8.8,
+ * 256=normal, 16 to 4096. */
 /* One command changes up to AFX_LANE_SPAN consecutive lane values. Mask bits
  * select values in the values array by lane-relative index. */
 #define AFX_LANE_SPAN 16u
@@ -396,12 +423,10 @@ AFX_ASSERT(sizeof(afx_cmd_t) == AFX_CMD_BYTES, "IPC command");
 AFX_ASSERT(sizeof(afx_observed_t) == AFX_OBSERVED_BYTES, "observed record");
 AFX_ASSERT(sizeof(afx_activation_t) == 48 && sizeof(afx_runtime_slot_t) == 64, "context");
 AFX_ASSERT(sizeof(afx_song_control_t) == 32, "song control");
-AFX_ASSERT(sizeof(afx_patch_payload_t) == AFX_CMD_PAYLOAD_BYTES && offsetof(afx_patch_payload_t, values) == 8,
+AFX_ASSERT(sizeof(afx_patch_payload_t) == AFX_CMD_PAYLOAD_BYTES && offsetof(afx_patch_payload_t, values) == 4 &&
+           AFX_FIELD_COUNT <= 24,
            "IPC fields");
-AFX_ASSERT(sizeof(afx_rebuild_payload_t) == AFX_CMD_PAYLOAD_BYTES &&
-           sizeof(afx_gain_payload_t) == AFX_CMD_PAYLOAD_BYTES &&
-           sizeof(afx_tempo_payload_t) == AFX_CMD_PAYLOAD_BYTES &&
-           sizeof(afx_dsp_payload_t) == AFX_CMD_PAYLOAD_BYTES &&
+AFX_ASSERT(sizeof(afx_rebuild_payload_t) == 20 && sizeof(afx_dsp_payload_t) == 8 &&
            sizeof(afx_lane_payload_t) == AFX_CMD_PAYLOAD_BYTES, "IPC transport");
 AFX_ASSERT(AFX_ACTIVATION_BITS <= AFX_CMD_PAYLOAD_BYTES * 8u, "packed activation");
 AFX_ASSERT(AFX_MAX_FLOW_SLOTS < AFX_CMD_DSP_SLOT && AFX_CMD_LANE_SET <= AFX_CMD_OPCODE_MAX &&

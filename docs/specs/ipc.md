@@ -41,14 +41,30 @@ use this queue. ABI 8 requires rebuilding the host library and firmware together
 
 ## Command record
 
-Every record is 32 bytes, so the SH-4 writes it as eight words, which is
-what the G2 FIFO holds:
+Every record has 32 bytes of the ring, eight words, which is what the G2
+FIFO holds:
 
 | Offset | Size | Field |
 | ---: | ---: | --- |
 | 0 | 4 | command word: opcode, flags and reference |
-| 4 | 4 | caller sequence |
+| 4 | 4 | caller sequence, or the command's value |
 | 8 | 24 | opcode-specific payload |
+
+A command is its first words. The SH-4 writes as many as the command has and
+the ARM7 reads no more, so the words after them are what an earlier command
+left in that record. The SH-4's time for a command is the FIFO's draining,
+about half a microsecond a word:
+
+| Command | Words |
+| --- | --- |
+| STOP, PAUSE, RECYCLE | 2: command word, sequence |
+| INSTANCE_GAIN, INSTANCE_TEMPO | 2: command word, value |
+| PATCH of one field (`AFX_PATCH_SINGLE`) | 2: command word, value |
+| PATCH of more | 3 and one for each two values |
+| DSP_ENABLE, DSP_DISABLE | 4 |
+| LANE_SET | 4 and the values' words up to the mask's last lane |
+| REBUILD | 7 |
+| ACTIVATE | 8 |
 
 The command word (`AFX_CMD_WORD` in protocol.h) holds:
 
@@ -80,18 +96,26 @@ generation prevents stale instance references from targeting a recycled slot.
 | DSP_DISABLE | afx_dsp_scene_disable | Disable the scene and return its reserved ring. |
 
 NOP is reserved. The command payload layouts are the fixed C types
-afx_patch_payload_t, afx_rebuild_payload_t, afx_gain_payload_t,
-afx_tempo_payload_t, afx_lane_payload_t and afx_dsp_payload_t in protocol.h;
-each is exactly 24 bytes. ACTIVATE's afx_activation_t doesn't fit as it is:
-`afx_activation_pack()` packs its fields into the payload's first 190 bits,
-and `afx_activation_unpack()` reads them back (Activation below). A PATCH
-carries up to eight values and a LANE_SET up to 16 lanes; the host splits a
-larger call into two commands.
+afx_patch_payload_t, afx_rebuild_payload_t, afx_lane_payload_t and
+afx_dsp_payload_t in protocol.h. ACTIVATE's afx_activation_t doesn't fit as
+it is: `afx_activation_pack()` packs its fields into the payload's first 190
+bits, and `afx_activation_unpack()` reads them back (Activation below).
+
+INSTANCE_GAIN and INSTANCE_TEMPO report nothing, so they have no sequence:
+their second word is the gain, or the period in ticks per authored tick.
+
+A PATCH has two forms. Of one field, with `AFX_PATCH_SINGLE` in the
+command's flags, it has no sequence either: its second word is the channel,
+the field and the value (`AFX_PATCH_SINGLE_WORD`). What the ARM7 refuses of
+it, it reports under the sequence the instance's record has. Of more
+fields, the payload is a target word, the channel and the mask of the fields
+(`AFX_PATCH_TARGET`), and up to ten values; the host splits a larger call
+into two commands. A LANE_SET carries up to 16 lanes, and the host splits a
+larger call the same way.
 
 DSP commands use flags=1. ENABLE supplies the allocated ring address and byte
-size (both zero for no ring), followed by ten zero words. ARM7 validates the
-2 KiB alignment, supported size and arena bounds. DISABLE requires a zero
-payload and is safe to retry. SH4 owns the allocation until disable is
+size (both zero for no ring). ARM7 validates the 2 KiB alignment, supported
+size and arena bounds. DISABLE requires both zero and is safe to retry. SH4 owns the allocation until disable is
 acknowledged; timeout alone never permits freeing it.
 
 ## Results and observations
@@ -202,6 +226,13 @@ the low 16 bits of the deadline: the SH-4 reads the clock under the command's
 own G2 lock, and the ARM7 takes the deadline nearest its own clock with those
 bits. An ABI 14 host and ABI 15 firmware, or the reverse, refuse each other at
 bootstrap.
+
+ABI 16 makes a command as long as what it has to say (Command record above):
+the SH-4 no longer writes the unused words as zeros, and the ARM7 no longer
+requires them zero. INSTANCE_GAIN, INSTANCE_TEMPO and a PATCH of one field
+carry their value in place of a sequence. A PATCH of more fields has its
+channel and mask in one word and carries ten values instead of eight. ABI 15
+and ABI 16 refuse each other at bootstrap.
 
 ## Activation
 

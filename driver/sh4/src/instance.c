@@ -498,6 +498,11 @@ int afx_instance_patch(afx_instance_t instance, uint8_t local_channel,
         return -AFX_BAD_COMMAND;
     uint32_t count = afx_field_value_bytes(mask) / 2u;
     if (count && !values) return -AFX_BAD_BOUNDS;
+    /* One field goes in the command's second word, in place of a sequence. */
+    if (count == 1)
+        return enqueue(AFX_CMD_PATCH, instance,
+                       AFX_PATCH_SINGLE_WORD(local_channel, afx_lowest_slot(mask), values[0]),
+                       AFX_PATCH_SINGLE, NULL, 0);
     /* A PATCH carries AFX_PATCH_VALUES values: more go as a second, for the
      * fields after the first's. */
     uint32_t first = mask;
@@ -509,14 +514,14 @@ int afx_instance_patch(afx_instance_t instance, uint8_t local_channel,
             bits &= bits - 1u;
         }
     }
-    afx_patch_payload_t patch = { .local_channel = local_channel, .mask = first };
+    afx_patch_payload_t patch = { .target = AFX_PATCH_TARGET(local_channel, first) };
     uint32_t taken = count < AFX_PATCH_VALUES ? count : AFX_PATCH_VALUES;
     for (uint32_t i = 0; i < taken; ++i) patch.values[i] = values[i];
-    int result = enqueue(AFX_CMD_PATCH, instance, new_sequence(), 0, &patch, sizeof(patch));
+    int result = enqueue(AFX_CMD_PATCH, instance, new_sequence(), 0, &patch, AFX_PATCH_BYTES(taken));
     if (result || first == mask) return result;
-    patch = (afx_patch_payload_t){ .local_channel = local_channel, .mask = mask & ~first };
+    patch = (afx_patch_payload_t){ .target = AFX_PATCH_TARGET(local_channel, mask & ~first) };
     for (uint32_t i = taken; i < count; ++i) patch.values[i - taken] = values[i];
-    return enqueue(AFX_CMD_PATCH, instance, new_sequence(), 0, &patch, sizeof(patch));
+    return enqueue(AFX_CMD_PATCH, instance, new_sequence(), 0, &patch, AFX_PATCH_BYTES(count - taken));
 }
 int afx_instance_gain(afx_instance_t instance, uint8_t gain) {
     HOST_GUARD(-AFX_BUSY);
@@ -524,8 +529,8 @@ int afx_instance_gain(afx_instance_t instance, uint8_t gain) {
     if (!resolve_instance(instance, &index)) return -AFX_STALE_GENERATION;
     if (g_instances[index].pending && g_instances[index].status.state != AFX_FREE)
         return -AFX_BUSY;
-    afx_gain_payload_t request = { .gain = gain };
-    return enqueue(AFX_CMD_INSTANCE_GAIN, instance, new_sequence(), 0, &request, sizeof(request));
+    /* The gain is where other commands have a sequence: this reports nothing. */
+    return enqueue(AFX_CMD_INSTANCE_GAIN, instance, gain, 0, NULL, 0);
 }
 int afx_instance_tempo(afx_instance_t instance, uint16_t scale_q8_8) {
     HOST_GUARD(-AFX_BUSY);
@@ -534,11 +539,9 @@ int afx_instance_tempo(afx_instance_t instance, uint16_t scale_q8_8) {
     if (g_instances[index].pending && g_instances[index].status.state != AFX_FREE)
         return -AFX_BUSY;
     if (scale_q8_8 < 16u || scale_q8_8 > 4096u) return -AFX_BAD_COMMAND;
-    afx_tempo_payload_t request = {
-        .period_q8_8 = (65536u + scale_q8_8 / 2u) / scale_q8_8
-    };
-    return enqueue(AFX_CMD_INSTANCE_TEMPO, instance, new_sequence(), 0,
-                   &request, sizeof(request));
+    /* The period, in ticks per authored tick, is where other commands have
+     * a sequence: this reports nothing. */
+    return enqueue(AFX_CMD_INSTANCE_TEMPO, instance, (65536u + scale_q8_8 / 2u) / scale_q8_8, 0, NULL, 0);
 }
 int afx_instance_lanes_set(afx_instance_t instance, uint32_t modifier,
                            uint8_t first_lane, uint32_t mask, const uint8_t values[32]) {
@@ -559,7 +562,11 @@ int afx_instance_lanes_set(afx_instance_t instance, uint32_t modifier,
         if (!bits) continue;
         afx_lane_payload_t request = { .first_lane = first_lane + half * AFX_LANE_SPAN, .mask = bits };
         memcpy(request.values, values + half * AFX_LANE_SPAN, sizeof(request.values));
-        result = enqueue(AFX_CMD_LANE_SET, instance, new_sequence(), modifier, &request, sizeof(request));
+        /* The values as far as the mask's last lane. */
+        uint32_t last = 0;
+        for (uint32_t left = bits >> 1; left; left >>= 1) ++last;
+        result = enqueue(AFX_CMD_LANE_SET, instance, new_sequence(), modifier, &request,
+                         offsetof(afx_lane_payload_t, values) + last + 1u);
     }
     return result;
 }
