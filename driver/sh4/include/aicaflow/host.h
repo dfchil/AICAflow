@@ -191,7 +191,8 @@ int afx_instance_lanes_set(afx_instance_t instance, uint32_t modifier,
  * Build a runtime image with <aicaflow/dsp.h>; this operation prepares,
  * validates and uploads it under the host lock. Replacement stops the old
  * scene before allocating the new ring; allocation failure leaves DSP off.
- * Scene teardown disables it and clears delay RAM before freeing the ring.
+ * Scene teardown disables it before freeing the ring, which keeps its
+ * contents: a later scene's ring is initialized when that scene is enabled.
  *
  * SH4 owns the shared AICA asset arena. Programs with no MRD/MWT instructions
  * allocate no delay RAM. Programs with delay RAM allocate 128 KiB by default;

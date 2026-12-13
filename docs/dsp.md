@@ -45,7 +45,8 @@ Firmware advertising `AFX_CAP_DSP_HOST_INIT` leaves a new ring for SH4 to
 initialize in blocks after the DSP has been made inert and its pipeline drained.
 Packed-float rings receive `0x6000` per word; linear rings receive zero. Older
 firmware retains its initial zero fill, with SH4 replacing packed-float contents
-in blocks. An acknowledged disable still clears and frees the ring. A timeout keeps it allocated
+in blocks. An acknowledged disable frees the ring without clearing it; the ring a
+later enable uses is initialized then. A timeout keeps it allocated
 until a later disable is acknowledged or the driver is shut down.
 
 The exact placement of the ring relative to the asset arena, IPC state and
