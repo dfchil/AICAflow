@@ -196,6 +196,12 @@ the commit history.
 
 ### Changed
 
+- `afx_instance_activate()` no longer walks all 64 channels to pick the
+  instance's channels and to build its channel map, and it writes the map
+  only when the map's place in AICA RAM doesn't hold the same entries
+  already, under the command's own G2 lock; a sound that takes the channels
+  of one before it gets that one's place. On a console with
+  `make -C driver api-bench`: 30.2 → 22.5 µs.
 - Commands are 32 bytes instead of 64, firmware ABI 15. The SH-4 writes a
   command as eight words, which is what the G2 FIFO holds, so each public
   call that queues one costs about 4 µs less. Timed on a console with

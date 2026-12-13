@@ -1,56 +1,82 @@
 #include "host_internal.h"
 
+typedef union { uint8_t bytes[AFX_CHANNEL_MAP_ENTRIES]; uint32_t words[AFX_CHANNEL_MAP_ENTRIES / 4]; } channel_map_t;
+/* The maps as the arenas in AICA RAM hold them: only the SH-4 writes there,
+ * and a released map's entries stay. */
+static channel_map_t g_map_held[AFX_CHANNEL_MAP_ARENAS];
 void maps_reset(void) {
     memset(g_map_used, 0, sizeof(g_map_used));
-    uint8_t invalid[AFX_CHANNEL_MAP_ENTRIES];
-    memset(invalid, 0xff, sizeof(invalid));
+    memset(g_map_held, 0xff, sizeof(g_map_held));
     for (uint32_t arena = 0; arena < AFX_CHANNEL_MAP_ARENAS; ++arena)
         upload_words(AFX_CHANNEL_MAP_ARENA_ADDR + arena * AFX_CHANNEL_MAP_ARENA_SIZE,
-                     invalid, sizeof(invalid));
+                     g_map_held[arena].bytes, AFX_CHANNEL_MAP_ARENA_SIZE);
 }
 static uint64_t allocate_channels(uint8_t count) {
     if (!count || count > 64) return 0;
-    uint64_t picked = 0;
-    for (uint32_t bit = 0; bit < 64 && count; ++bit)
-        if (g_available_channels & (UINT64_C(1) << bit)) {
-            picked |= UINT64_C(1) << bit;
-            --count;
-        }
+    uint64_t left = g_available_channels;
+    for (; count && left; --count) left &= left - 1u; /* Without its lowest. */
     if (count) return 0;
-    g_available_channels &= ~picked;
+    uint64_t picked = g_available_channels ^ left;
+    g_available_channels = left;
     return picked;
 }
-static bool map_allocate(uint8_t count, uint64_t channels, uint32_t *address,
-                         uint8_t *arena_out, uint8_t *offset_out) {
+/* A map as it goes into an arena: the channels in rising order, then 0xff
+ * to the end of its last word. */
+static void map_build(channel_map_t *map, uint32_t reserved, uint64_t channels) {
+    for (uint32_t word = 0; word < reserved / 4u; ++word) map->words[word] = UINT32_MAX;
+    uint32_t local = 0;
+    for (; channels; channels &= channels - 1u) map->bytes[local++] = (uint8_t)afx_lowest_slot(channels);
+}
+static bool map_same(const channel_map_t *map, uint32_t arena, uint32_t offset, uint32_t reserved) {
+    for (uint32_t word = 0; word < reserved / 4u; ++word)
+        if (g_map_held[arena].words[offset / 4u + word] != map->words[word]) return false;
+    return true;
+}
+/* Reserves room for the map and says whether the arena holds these very
+ * entries there already, as it does when a sound that takes the same
+ * channels as one before it gets that one's place. Among the smallest maps'
+ * places, all of one size, a free one that holds them goes before the first
+ * free one. Small maps may spill into the other arenas, so 64 one-channel
+ * flows still fit. */
+static bool map_allocate(uint8_t count, const channel_map_t *map, uint32_t *address,
+                         uint8_t *arena_out, uint8_t *offset_out, bool *held) {
     uint8_t arena = count <= 4 ? 0 : count <= 8 ? 1 : count <= 16 ? 2 : count <= 32 ? 3 : 4;
     /* Reserve whole words: upload and release must not touch a neighbouring map. */
     uint32_t reserved = align_up(count, AFX_CHANNEL_MAP_ALLOC_ALIGN);
     uint64_t needed = reserved == 64 ? UINT64_MAX : (UINT64_C(1) << reserved) - 1u;
-    /* Small maps may spill into other arenas so 64 one-channel flows still fit. */
     for (uint32_t attempt = 0; attempt < AFX_CHANNEL_MAP_ARENAS; ++attempt,
          arena = (arena + 1u) % AFX_CHANNEL_MAP_ARENAS) {
+        uint32_t found = AFX_CHANNEL_MAP_ENTRIES;
+        *held = false;
         for (uint32_t offset = 0; offset + reserved <= AFX_CHANNEL_MAP_ENTRIES;
              offset += AFX_CHANNEL_MAP_ALLOC_ALIGN) {
-            uint64_t placed = needed << offset;
-            if (g_map_used[arena] & placed) continue;
-            g_map_used[arena] |= placed;
-            uint32_t base = AFX_CHANNEL_MAP_ARENA_ADDR + arena * AFX_CHANNEL_MAP_ARENA_SIZE +
-                            offset * AFX_CHANNEL_MAP_ENTRY_BYTES;
-            uint8_t entries[AFX_CHANNEL_MAP_ENTRIES];
-            memset(entries, 0xff, sizeof(entries));
-            uint32_t local = 0;
-            for (uint32_t physical = 0; physical < 64; ++physical)
-                if (channels & (UINT64_C(1) << physical)) {
-                    entries[local++] = physical;
-                }
-            upload_words(base, entries, reserved);
-            *address = base;
-            *arena_out = arena;
-            *offset_out = offset;
-            return true;
+            if (g_map_used[arena] & (needed << offset)) continue;
+            bool same = map_same(map, arena, offset, reserved);
+            if (!same && found != AFX_CHANNEL_MAP_ENTRIES) continue;
+            found = offset;
+            *held = same;
+            if (same || attempt || arena) break; /* First fit elsewhere. */
         }
+        if (found == AFX_CHANNEL_MAP_ENTRIES) continue;
+        g_map_used[arena] |= needed << found;
+        *address = AFX_CHANNEL_MAP_ARENA_ADDR + arena * AFX_CHANNEL_MAP_ARENA_SIZE +
+                   found * AFX_CHANNEL_MAP_ENTRY_BYTES;
+        *arena_out = arena;
+        *offset_out = (uint8_t)found;
+        return true;
     }
     return false;
+}
+/* Writes a map that the arena doesn't hold, by a caller holding
+ * g2_lock_scoped(): the command that reads it is queued under the same
+ * lock, after it. */
+static void map_upload_locked(const channel_map_t *map, uint32_t address, uint32_t arena,
+                              uint32_t offset, uint32_t reserved) {
+    for (uint32_t word = 0; word < reserved / 4u; ++word) {
+        if (!(word & 7u)) g2_fifo_wait();
+        g2_write_32_raw(g_spu_base + address + word * 4u, map->words[word]);
+        g_map_held[arena].words[offset / 4u + word] = map->words[word];
+    }
 }
 static void map_release(const afx_instance_slot_t *slot) {
     if (!slot->required_channels) return;
@@ -91,6 +117,8 @@ typedef struct {
     uint32_t asset_index, index, map_address, bank_base, bank_bytes, runtime;
     uint64_t channels;
     uint8_t count, arena, offset;
+    bool map_held; /* The arena holds the map's entries already. */
+    channel_map_t map;
 } activation_plan_t;
 static int activation_reserve(afx_asset_t asset, activation_plan_t *plan) {
     uint32_t asset_index;
@@ -114,7 +142,9 @@ static int activation_reserve(afx_asset_t asset, activation_plan_t *plan) {
     uint64_t channels = allocate_channels(count);
     if (!channels) return -AFX_NO_CHANNELS;
     uint32_t map_address; uint8_t arena, offset;
-    if (!map_allocate(count, channels, &map_address, &arena, &offset)) {
+    bool map_held;
+    map_build(&plan->map, align_up(count, AFX_CHANNEL_MAP_ALLOC_ALIGN), channels);
+    if (!map_allocate(count, &plan->map, &map_address, &arena, &offset, &map_held)) {
         g_available_channels |= channels;
         return -AFX_NO_FLOW_SLOTS;
     }
@@ -131,9 +161,17 @@ static int activation_reserve(afx_asset_t asset, activation_plan_t *plan) {
             return -AFX_NO_AICA_RAM;
         }
     }
-    *plan = (activation_plan_t){ .asset_index = asset_index, .index = index,
-        .map_address = map_address, .bank_base = bank_base, .bank_bytes = bank_bytes,
-        .runtime = runtime, .channels = channels, .count = count, .arena = arena, .offset = offset };
+    plan->asset_index = asset_index;
+    plan->index = index;
+    plan->map_address = map_address;
+    plan->bank_base = bank_base;
+    plan->bank_bytes = bank_bytes;
+    plan->runtime = runtime;
+    plan->channels = channels;
+    plan->count = count;
+    plan->arena = arena;
+    plan->offset = offset;
+    plan->map_held = map_held;
     return AFX_OK;
 }
 static void activation_unreserve(const activation_plan_t *plan) {
@@ -173,6 +211,9 @@ static int activation_send(const activation_plan_t *plan, afx_instance_t *out) {
         g2_lock_scoped();
         start_tick = read_spu_word_raw(AFX_STATUS_ADDR + offsetof(afx_status_t, timer_ticks)) + 1u;
         afx_activation_set_start_tick(payload, start_tick);
+        if (!plan->map_held)
+            map_upload_locked(&plan->map, plan->map_address, plan->arena, plan->offset,
+                              align_up(plan->count, AFX_CHANNEL_MAP_ALLOC_ALIGN));
         queued = queue_command_locked(AFX_CMD_ACTIVATE, reference, sequence, 0, payload, sizeof(payload));
     }
     if (queued) {

@@ -24,7 +24,11 @@ Each map entry is one byte: channel 0–63, or `0xff` for unused entries.
 Map allocations start on four-byte boundaries and round up to whole words so
 SH-4 uploads and clearing cannot overwrite neighbouring maps. The actual channel
 count excludes padding. Allocations prefer the channel-count arena and spill
-into other arenas when needed.
+into other arenas when needed. A released map's entries stay, and the SH-4
+keeps a copy of what the arenas hold: a new map is written only when its
+place doesn't hold the same entries already, under the G2 lock of the
+ACTIVATE that names it, and among the free places for a map of up to four
+channels one that holds them is taken first.
 
 The full placement, including private ARM7 state and stacks, is in
 [Memory layout](../memory.md). All fields are little-endian. The queue is
