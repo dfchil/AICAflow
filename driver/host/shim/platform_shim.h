@@ -66,4 +66,16 @@ void afx_host_thd_pass(void);
 void afx_host_thd_sleep(uint32_t milliseconds);
 uint64_t afx_host_timer_ms_gettime64(void);
 
+/* A host on a console, whose afx_host_timer_ms_gettime64() counts the
+ * console's real milliseconds, each in turn, may set AFX_HOST_STREAM_CLOCK_MS,
+ * to 64 as on KOS. A stream then reads the firmware's clock over the bus once
+ * in that many milliseconds and works it out from the timer in between, where
+ * it otherwise reads it in every call. The timer is then called from a stream
+ * transfer's interrupt too. The library checks it against the clock's
+ * readings, and reads the clock in every call while they disagree. A PC keeps
+ * 0: its software AICA runs with the renderer, not with the timer. */
+#ifndef AFX_HOST_STREAM_CLOCK_MS
+#define AFX_HOST_STREAM_CLOCK_MS 0
+#endif
+
 #endif

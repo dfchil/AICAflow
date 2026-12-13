@@ -15,8 +15,9 @@ static uint8_t dsp_registers[0x4000];
 static int running, boot_ok = 1;
 static unsigned resets;
 static uint32_t asset_base;
-static unsigned asset_reads, observed_reads, tail_reads;
-static uint64_t clock_ms;
+static unsigned asset_reads, observed_reads, tail_reads, clock_reads, event_reads;
+/* The millisecond timer steps by clock_step at each call. */
+static uint64_t clock_ms, clock_step = 100;
 static const void *dma_source;
 static uintptr_t dma_address;
 static size_t dma_size;
@@ -130,7 +131,14 @@ void spu_memload(uintptr_t address, const void *source, size_t size) {
     memcpy(ram + address, source, size);
 }
 void spu_memset(uintptr_t address, uint32_t value, size_t size) {
-    assert(!running && value == 0 && address == AFX_CONTROL_BASE &&
+    /* A stream clears its rings, which are an asset. */
+    if (running) {
+        assert(value == 0 && address >= asset_base && address <= AFX_ASSET_MAX &&
+               size <= AFX_ASSET_MAX - address);
+        memset(ram + address, 0, size);
+        return;
+    }
+    assert(value == 0 && address == AFX_CONTROL_BASE &&
            size == sizeof(ram) - AFX_CONTROL_BASE);
     for (uint32_t step = 0; step < 128; ++step)
         assert(!(afx_read32(dsp_registers + 0x3408 + step * 16) & 0x6000));
@@ -149,12 +157,14 @@ int spu_dma_transfer(const void *source, uintptr_t address, size_t size, int blo
     dma_callback = callback; dma_callback_data = data;
     return 0;
 }
+/* The callback may start the next transfer, as a stream's does. */
 static void complete_dma(void) {
     assert(dma_source && dma_callback);
+    spu_dma_callback_t callback = dma_callback;
     memcpy(ram + dma_address, dma_source, dma_size);
     dma_source = NULL;
-    dma_callback(dma_callback_data);
     dma_callback = NULL;
+    callback(dma_callback_data);
 }
 static void (*thd_pass_hook)(void);
 void thd_pass(void) {
@@ -174,6 +184,9 @@ uint32_t g2_read_32(uintptr_t address) {
     if (address - 0xa0800000 >= asset_base && address - 0xa0800000 < AFX_ASSET_MAX)
         ++asset_reads;
     if (address - 0xa0800000 == AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail)) ++tail_reads;
+    if (address - 0xa0800000 == AFX_STATUS_ADDR + offsetof(afx_status_t, timer_ticks)) ++clock_reads;
+    if (address - 0xa0800000 >= AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, events) &&
+        address - 0xa0800000 < AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands)) ++event_reads;
     return afx_read32(ram + (address - 0xa0800000));
 }
 void g2_write_32(uintptr_t address, uint32_t value) {
@@ -206,7 +219,7 @@ void g2_write_32(uintptr_t address, uint32_t value) {
         ++asset_word_writes;
     afx_write32(ram + (address - 0xa0800000), value);
 }
-uint64_t timer_ms_gettime64(void) { clock_ms += 100; return clock_ms; }
+uint64_t timer_ms_gettime64(void) { clock_ms += clock_step; return clock_ms; }
 void spu_enable(void) {
     running = 1;
     if (!boot_ok) return;

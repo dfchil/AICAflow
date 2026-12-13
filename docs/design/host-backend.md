@@ -118,6 +118,21 @@ a command from about 0.1 ms to about 0.03 ms.
 aborts if the library locks twice, unlocks with another state, or makes any
 but a raw access under it.
 
+### A host on the console can let streams work their clock out
+
+A stream needs the firmware's timer tick in most of its calls, and a tick read
+over G2 costs more than the rest of the call. Under KOS a stream reads it once
+in 64 ms and works it out from `timer_ms_gettime64()` in between. On the shim
+headers it reads the tick in every call, unless the host sets
+`AFX_HOST_STREAM_CLOCK_MS=64`. A host may set it if
+`afx_host_timer_ms_gettime64()` counts the console's real time, each
+millisecond in turn and none twice, and may be called from the interrupt that
+ends a stream's transfer. A timer that steps by a frame, or follows anything
+but the console's own clock, should leave it at 0: a PC does, since its AICA
+runs with the renderer and not with the timer. The library checks the timer
+against the clock's readings all the same, and reads the clock in every call
+while they disagree (docs/design/stream-channel.md).
+
 ### Who advances the emulator
 
 The AICA keeps time whether or not anyone listens:

@@ -17,10 +17,29 @@ host/firmware ABI are unchanged.
 - The play position is computed from the firmware's timer tick since the
   instance's start tick, 44 output samples to a tick, scaled by the pitch
   word. Both run off the AICA's sample clock. Writing stays one tick behind
-  the computed position, for a late key-on. Each call reads the tick over
-  G2 once at most, and a transfer's completion once for all streams: a call
+  the computed position, for a late key-on. Each call looks at the tick
+  once at most, and a transfer's completion once for all streams: a call
   is short against a tick, and an older tick only makes the room to write
   smaller.
+- A look at the tick is a G2 read once in 64 ms for each stream. In between
+  the stream works the tick out from the host's millisecond timer: when the
+  timer is e ms past the reading, more than e - 1 ms and less than e + 1 ms
+  have passed, and a tick is 0.9977 ms, so the clock has gained e - 1 ticks
+  at least and e + 2 at most. The stream takes e - 2, which keeps
+  `afx_stream_played()` and the room to write on the safe side for a timer
+  up to 1.3 % off as well, and allows for the four more where it asks what
+  may have played. A reading during which the millisecond changed is not
+  kept.
+- The timer is checked, not trusted. Each reading is compared with the
+  timer's count since the stream's anchor, an earlier reading at least a
+  quarter of a second before it: the ticks gained must be the milliseconds
+  and 0.23 % more, to within 3 ticks and 0.8 %. The streams work the tick out
+  only once a reading has agreed. One that disagrees becomes the anchor, and
+  every stream reads the tick in each call until one agrees again, so an
+  overclocked console, whose timer runs fast, plays as it did. A host whose
+  timer does not follow the console's time by design, as a PC's, reads the
+  tick in every call (`AFX_HOST_STREAM_CLOCK_MS`,
+  docs/design/host-backend.md).
 - An underrun is counted, and writing resumes a few milliseconds ahead of the
   play position. Until then the ring repeats old data.
 
