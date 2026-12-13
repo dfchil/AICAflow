@@ -16,8 +16,24 @@ enum {
     /* After an underrun, writing resumes this many ticks ahead of the play position. */
     STREAM_LEAD_TICKS = 4,
     STREAM_BANK_ID = 0x4d525453u, /* "STRM" */
-    STREAM_FLOW_BYTES = 512
+    STREAM_FLOW_BYTES = 512,
+    /* A clock worked out from an earlier reading may be this many ticks
+     * behind the firmware's; see clock_ticks(). */
+    STREAM_CLOCK_AHEAD = 4,
+    /* The host's timer is checked against readings at least this far apart. */
+    STREAM_CLOCK_PROVE_MS = 256
 };
+
+/* How long a stream works the firmware's clock out from its last reading
+ * over G2 and the host's millisecond timer, in milliseconds; 0 reads the
+ * clock in every call. The host's timer must then count the console's real
+ * milliseconds, as KOS's does. A host that builds the library on the shim
+ * headers says so with AFX_HOST_STREAM_CLOCK_MS (platform_shim.h). */
+#ifdef AFX_HOST_STREAM_CLOCK_MS
+#define STREAM_CLOCK_MS AFX_HOST_STREAM_CLOCK_MS
+#else
+#define STREAM_CLOCK_MS 64u
+#endif
 
 typedef struct {
     const void *source;
@@ -40,6 +56,11 @@ struct afx_stream {
     uint32_t staged;
     uint64_t committed; /* In the ring since the start. */
     uint32_t tick_seen; /* Timer tick of the last look at the clock. */
+    /* The firmware's clock as last read over G2, and the host's millisecond
+     * then; known while later looks may be worked out from them. The anchor
+     * is an earlier reading, which the host's timer is checked against. */
+    bool clock_known, clock_anchored;
+    uint32_t clock_ticks, clock_ms, anchor_ticks, anchor_ms;
     uint64_t ticks; /* Timer ticks since the start tick. */
     bool reached; /* The start tick has come. */
     bool starved;
@@ -100,19 +121,77 @@ static uint32_t ring_offset(const afx_stream_t *s) {
     return r;
 }
 
-/* The firmware's timer tick, read over G2 at most once in a call: the
- * library's calls are short against a tick, and an older tick only makes
- * the room to write smaller and an underrun seen a call later. */
+/* The firmware's timer tick, looked at once in a call: the library's calls
+ * are short against a tick. ticks is a tick the clock has reached, and the
+ * clock is at most ahead ticks past it, before the tick a snapshot may be
+ * old by.
+ *
+ * A reading over G2 is the clock itself, and costs more than the rest of a
+ * call. For STREAM_CLOCK_MS after one, a stream works the clock out from the
+ * host's millisecond timer instead. A tick is 44 samples, 0.9977 ms. When the
+ * timer is e ms on, more than e - 1 ms and less than e + 1 ms have passed, so
+ * the clock has gained e - 1 to e + 2 ticks; the stream takes e - 2, which
+ * holds for a timer up to 1.3 % off as well, and is then at most four behind.
+ * An older tick only makes the room to write smaller, the played count lower
+ * and an underrun seen a little sooner.
+ *
+ * The timer is not taken on trust: an overclocked console's runs fast, and
+ * an emulator's may not follow its AICA. Every reading is checked against
+ * the timer's count since the stream's anchor, an earlier reading a quarter
+ * of a second or more before it. The streams work the clock out only once a
+ * reading has agreed; when one disagrees, it is the new anchor, and every
+ * stream reads the clock in each call until one agrees again. A reading that
+ * the millisecond changed under is used once and neither kept nor checked. */
 typedef struct {
     bool read;
-    uint32_t ticks;
+    uint32_t ticks, ahead;
 } stream_clock_t;
 
-static uint32_t clock_ticks(stream_clock_t *clock) {
-    if (!clock->read) {
-        clock->ticks = afx_status_timer_ticks();
-        clock->read = true;
+#if STREAM_CLOCK_MS
+/* The host's timer has agreed with the firmware's clock, and not disagreed since. */
+static volatile bool g_clock_proved;
+
+/* Checks a reading against the timer's count since the anchor: the ticks
+ * gained are the milliseconds and 0.23 % more, to within the two ticks that
+ * a millisecond's and a snapshot's edges move it, one more for a busy
+ * firmware, and 0.8 %. Too soon after the anchor it tells nothing. */
+static void clock_prove(afx_stream_t *s, uint32_t ticks, uint32_t now) {
+    uint32_t ms = now - s->anchor_ms;
+    if (s->clock_anchored && ms < STREAM_CLOCK_PROVE_MS) return;
+    int32_t off = (int32_t)(ticks - s->anchor_ticks - ms - (ms >> 9));
+    int32_t margin = 3 + (int32_t)(ms >> 7);
+    /* A stream that was idle for long starts again from this reading. */
+    bool old = ms >= (1u << 20);
+    if (s->clock_anchored && !old) g_clock_proved = off >= -margin && off <= margin;
+    /* A new anchor where there is none, it disagrees or it is old, so that
+     * the counts stay small. */
+    if (!s->clock_anchored || !g_clock_proved || ms >= (1u << 19)) {
+        s->clock_anchored = true;
+        s->anchor_ticks = ticks;
+        s->anchor_ms = now;
     }
+}
+#endif
+
+static uint32_t clock_ticks(afx_stream_t *s, stream_clock_t *clock) {
+    if (clock->read) return clock->ticks;
+    clock->read = true;
+#if STREAM_CLOCK_MS
+    uint32_t now = (uint32_t)timer_ms_gettime64(), passed = now - s->clock_ms;
+    if (s->clock_known && g_clock_proved && passed < STREAM_CLOCK_MS) {
+        clock->ticks = s->clock_ticks + (passed > 2u ? passed - 2u : 0);
+        clock->ahead = STREAM_CLOCK_AHEAD;
+        return clock->ticks;
+    }
+    clock->ticks = afx_status_timer_ticks();
+    s->clock_known = (uint32_t)timer_ms_gettime64() == now;
+    if (s->clock_known) clock_prove(s, clock->ticks, now);
+    s->clock_ticks = clock->ticks;
+    s->clock_ms = now;
+#else
+    (void)s;
+    clock->ticks = afx_status_timer_ticks();
+#endif
     return clock->ticks;
 }
 
@@ -120,16 +199,25 @@ static uint32_t clock_ticks(stream_clock_t *clock) {
 static void play_bounds(afx_stream_t *s, stream_clock_t *clock, uint64_t *low, uint64_t *high) {
     *low = *high = 0;
     if (!s->instance) return;
-    int32_t delta = (int32_t)(clock_ticks(clock) - s->tick_seen);
+    int32_t delta = (int32_t)(clock_ticks(s, clock) - s->tick_seen);
     if (delta >= 0) {
         s->reached = true;
         s->ticks += (uint32_t)delta;
         s->tick_seen += (uint32_t)delta;
     }
-    if (!s->reached) return;
-    uint64_t sure = s->ticks > STREAM_LATE_TICKS ? s->ticks - STREAM_LATE_TICKS : 0;
+    /* Ticks since the start tick that have surely come, and that may have:
+     * a clock that is behind may have reached the start tick already. */
+    uint64_t sure = 0, may;
+    if (s->reached) {
+        if (s->ticks > STREAM_LATE_TICKS) sure = s->ticks - STREAM_LATE_TICKS;
+        may = s->ticks + 1u + clock->ahead;
+    } else {
+        int32_t past = delta + 1 + (int32_t)clock->ahead;
+        if (past <= 0) return;
+        may = (uint32_t)past;
+    }
     uint64_t low_frames = (sure * STREAM_TICK_SAMPLES * s->pitch_mul) >> s->pitch_shift;
-    uint64_t high_frames = (((s->ticks + 1u) * STREAM_TICK_SAMPLES * s->pitch_mul) >> s->pitch_shift) + 1u;
+    uint64_t high_frames = ((may * STREAM_TICK_SAMPLES * s->pitch_mul) >> s->pitch_shift) + 1u;
     if (s->format == AFX_STREAM_ADPCM) {
         *low = low_frames / 2u;
         *high = (high_frames + 1u) / 2u;
@@ -248,6 +336,9 @@ static void stream_free(afx_stream_t *s) {
 /* afx_init() and afx_shutdown() reset the allocator; the streams go with it. */
 static void streams_reset(void) {
     for (uint32_t i = 0; i < AFX_STREAM_MAX_OPEN; ++i) stream_free(&g_streams[i]);
+#if STREAM_CLOCK_MS
+    g_clock_proved = false;
+#endif
 }
 
 /* The rings: one silent bank that no file names. */
@@ -421,8 +512,11 @@ static uint32_t space_bytes(afx_stream_t *s, stream_clock_t *clock) {
 
 uint32_t afx_stream_space(afx_stream_t *stream) {
     if (!valid(stream)) return 0;
+    stream->in_call = true;
     stream_clock_t clock = {0};
-    return (uint32_t)bytes_to_frames(stream, space_bytes(stream, &clock));
+    uint32_t frames = (uint32_t)bytes_to_frames(stream, space_bytes(stream, &clock));
+    stream->in_call = false;
+    return frames;
 }
 
 int afx_stream_write(afx_stream_t *stream, const void *const channel_data[], uint32_t frames) {
@@ -472,18 +566,23 @@ int afx_stream_flush(afx_stream_t *stream) {
 uint64_t afx_stream_played(afx_stream_t *stream) {
     uint64_t low, high;
     if (!valid(stream)) return 0;
+    stream->in_call = true;
     stream_clock_t clock = {0};
     play_bounds(stream, &clock, &low, &high);
-    if (!stream->reached) return 0;
-    return (stream->ticks * STREAM_TICK_SAMPLES * stream->pitch_mul) >> stream->pitch_shift;
+    uint64_t frames = stream->reached ?
+        (stream->ticks * STREAM_TICK_SAMPLES * stream->pitch_mul) >> stream->pitch_shift : 0;
+    stream->in_call = false;
+    return frames;
 }
 
 uint32_t afx_stream_queued(afx_stream_t *stream) {
     uint64_t low, high;
     if (!valid(stream)) return 0;
+    stream->in_call = true;
     stream_clock_t clock = {0};
     play_bounds(stream, &clock, &low, &high);
     uint64_t written = stream->committed + stream->staged;
+    stream->in_call = false;
     return high < written ? (uint32_t)bytes_to_frames(stream, written - high) : 0;
 }
 

@@ -80,6 +80,8 @@ void release_instance_preserving_generation(uint32_t index) {
     map_release(slot);
     memset(slot, 0, sizeof(*slot));
     slot->generation = generation;
+    g_live_slots &= ~(UINT64_C(1) << index);
+    g_recycles_held &= ~(UINT64_C(1) << index);
     /* Last: it may free a released flow, and that flow's released bank. */
     asset_unreference(asset_index);
 }
@@ -107,9 +109,8 @@ static int activation_reserve(afx_asset_t asset, activation_plan_t *plan) {
     /* Work that coincides across instances is not refused: the ARM7 executor
      * runs every due event, key-on last, and reports how late it was. */
     uint8_t count = (uint8_t)flow->required_channels;
-    uint32_t index = 0;
-    while (index < AFX_MAX_FLOW_SLOTS && g_instances[index].live) ++index;
-    if (index == AFX_MAX_FLOW_SLOTS) return -AFX_NO_FLOW_SLOTS;
+    if (!~g_live_slots) return -AFX_NO_FLOW_SLOTS;
+    uint32_t index = afx_lowest_slot(~g_live_slots);
     uint64_t channels = allocate_channels(count);
     if (!channels) return -AFX_NO_CHANNELS;
     uint32_t map_address; uint8_t arena, offset;
@@ -191,6 +192,7 @@ static int activation_send(const activation_plan_t *plan, afx_instance_t *out) {
     slot->status = (afx_instance_status_t){ .reference = reference, .state = AFX_FREE,
                                              .sequence = sequence, .result = AFX_OK };
     ++flow->references;
+    g_live_slots |= UINT64_C(1) << plan->index;
     *out = reference;
     return AFX_OK;
 }
@@ -574,15 +576,19 @@ static void recycle_ended(uint32_t index) {
     afx_instance_status_t last = slot->status;
     uint32_t sequence = new_sequence();
     slot->recycle_wanted = enqueue(AFX_CMD_RECYCLE, last.reference, sequence, 0, NULL, 0) != AFX_OK;
-    if (slot->recycle_wanted) return; /* Retried with the next event. */
+    if (slot->recycle_wanted) {
+        g_recycles_held |= UINT64_C(1) << index;
+        return; /* Retried with the next event. */
+    }
+    g_recycles_held &= ~(UINT64_C(1) << index);
     slot->pending = slot->recycling = true;
     slot->ended = last;
     slot->status.sequence = sequence;
 }
-bool update_slot(uint32_t index) {
+static bool take_slot(uint32_t index, bool whole) {
     afx_instance_slot_t *slot = &g_instances[index];
-    afx_instance_status_t observed;
-    if (!read_observed(index, &slot->observed_epoch, &observed)) {
+    afx_instance_status_t observed = slot->status;
+    if (!read_observed(index, &slot->observed_epoch, &observed, whole)) {
         if (slot->recycle_wanted) recycle_ended(index);
         return false;
     }
@@ -636,6 +642,7 @@ bool update_slot(uint32_t index) {
     recycle_ended(index);
     return true;
 }
+bool update_slot(uint32_t index) { return take_slot(index, false); }
 int afx_instance_refresh(afx_instance_t instance) {
     HOST_GUARD(-AFX_BUSY);
     uint32_t index;
@@ -645,7 +652,7 @@ int afx_instance_refresh(afx_instance_t instance) {
      * it was read before; a publication in progress is retried. */
     for (uint32_t attempt = 0; attempt < 4; ++attempt) {
         g_instances[index].observed_epoch = 1u;
-        if (update_slot(index)) break;
+        if (take_slot(index, true)) break;
     }
     return AFX_OK;
 }

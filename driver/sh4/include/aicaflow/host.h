@@ -219,7 +219,8 @@ int afx_dsp_scene_coefficient(uint8_t index, int16_t value);
 int afx_dsp_scene_disable(void);
 /* The instance's last reported status; no AICA access. state, sequence and
  * result are as the firmware last reported them; position, next_deadline and
- * detail of a RUNNING instance only as of its last change of state. Use
+ * detail are those of its last loop, pause, end or refused command, and zero
+ * before any: a report that an instance runs is taken without them. Use
  * afx_instance_refresh for current ones. Returns -AFX_STALE_GENERATION once
  * the instance has ended and been recycled. */
 int afx_instance_status(afx_instance_t instance, afx_instance_status_t *out_status);

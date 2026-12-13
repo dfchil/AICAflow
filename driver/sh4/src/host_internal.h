@@ -111,6 +111,21 @@ extern afx_flow_banks_t *g_flow_banks;
 extern uint32_t g_flow_bank_count, g_flow_bank_capacity;
 extern afx_instance_slot_t g_instances[AFX_MAX_FLOW_SLOTS];
 extern uint64_t g_available_channels, g_map_used[AFX_CHANNEL_MAP_ARENAS];
+/* Bit n is set for a live slot n, and for one whose RECYCLE waits for room
+ * in the ring: what a search or an interrupt needs of the slots, without
+ * reading each. */
+extern uint64_t g_live_slots, g_recycles_held;
+/* The lowest slot of a set that is not empty. The SH-4 counts no zeros, so
+ * the empty half goes at once and the rest a bit at a time. */
+static inline uint32_t afx_lowest_slot(uint64_t slots) {
+    uint32_t half = (uint32_t)slots, index = 0;
+    if (!half) {
+        half = (uint32_t)(slots >> 32);
+        index = 32;
+    }
+    for (; !(half & 1u); half >>= 1) ++index;
+    return index;
+}
 extern uint32_t g_next_sequence, g_queue_head, g_queue_tail_seen;
 extern uint32_t g_endings_held; /* Instances whose STOP or PAUSE waits for room in the ring. */
 extern bool g_dsp_scene, g_ready, g_lifecycle;
@@ -231,7 +246,10 @@ int queue_command_locked(uint32_t opcode, uint32_t reference, uint32_t sequence,
 bool queue_has_room(uint32_t commands);
 /* Queues the STOPs and PAUSEs a full ring held back, in slot order, until it is full again. */
 void endings_send(void);
-bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *out);
+/* Reads a slot's record if it was published since *last_epoch. out holds
+ * the status last taken, and keeps its position, deadline and detail where
+ * the record's are not read: see read_observed(). whole reads them always. */
+bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *out, bool whole);
 
 /* Takes one slot's new observation, if it published one, and acts on it:
  * releases a recycled slot, and recycles one that ended. Called with the host

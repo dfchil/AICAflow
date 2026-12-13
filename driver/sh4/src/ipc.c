@@ -10,6 +10,7 @@ afx_flow_banks_t *g_flow_banks;
 uint32_t g_flow_bank_count, g_flow_bank_capacity;
 afx_instance_slot_t g_instances[AFX_MAX_FLOW_SLOTS];
 uint64_t g_available_channels = UINT64_MAX;
+uint64_t g_live_slots, g_recycles_held;
 uint64_t g_map_used[AFX_CHANNEL_MAP_ARENAS];
 bool g_dsp_scene;
 uint32_t g_dsp_ring, g_dsp_ring_bytes;
@@ -55,13 +56,17 @@ static uint64_t events_take(void) {
     if (overflows != g_event_overflows || head - g_event_tail > AFX_EVENT_CAPACITY) {
         g_event_overflows = overflows;
         changed = UINT64_MAX;
-    } else if (head != g_event_tail) {
-        uint32_t words[AFX_EVENT_CAPACITY / 4];
-        for (uint32_t i = 0; i < AFX_EVENT_CAPACITY / 4; ++i)
-            words[i] = read_spu_word_raw(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, events) + i * 4u);
+    } else {
+        /* Only the words that hold the new events are read: for most
+         * interrupts, one. */
+        uint32_t word = 0, loaded = UINT32_MAX;
         for (uint32_t at = g_event_tail; at != head; ++at) {
             uint32_t slot = at & (AFX_EVENT_CAPACITY - 1u);
-            uint32_t index = (words[slot / 4u] >> ((slot & 3u) * 8u)) & 0xffu;
+            if (slot / 4u != loaded) {
+                loaded = slot / 4u;
+                word = read_spu_word_raw(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, events) + loaded * 4u);
+            }
+            uint32_t index = (word >> ((slot & 3u) * 8u)) & 0xffu;
             if (index < AFX_MAX_FLOW_SLOTS) changed |= UINT64_C(1) << index;
         }
     }
@@ -90,9 +95,10 @@ static void host_events(uint32_t code, void *data) {
         if (live) changed = events_take();
     }
     if (live) {
-        for (uint32_t index = 0; index < AFX_MAX_FLOW_SLOTS; ++index)
-            if (g_instances[index].live &&
-                ((changed >> index) & 1u || g_instances[index].recycle_wanted)) (void)update_slot(index);
+        /* The live slots with news, and those whose RECYCLE a full ring held
+         * back, in slot order; no other slot is looked at. */
+        for (uint64_t slots = (changed | g_recycles_held) & g_live_slots; slots; slots &= slots - 1u)
+            (void)update_slot(afx_lowest_slot(slots));
         if (g_endings_held) endings_send();
     }
     mutex_unlock(&g_host_mutex);
@@ -173,7 +179,7 @@ int queue_command(uint32_t opcode, uint32_t reference, uint32_t sequence,
     g2_lock_scoped();
     return queue_command_locked(opcode, reference, sequence, flags, payload, payload_size);
 }
-bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *out) {
+bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *out, bool whole) {
     if (index >= AFX_MAX_FLOW_SLOTS || !last_epoch || !out) return false;
     uint32_t base = AFX_OBSERVED_ADDR + index * sizeof(afx_observed_t);
     /* One bus lock for the record and its epoch read twice. */
@@ -184,9 +190,20 @@ bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *
     afx_instance_status_t copy = {
         .reference = read_spu_word_raw(base + 4), .state = state & AFX_STATE_MASK,
         .sequence = read_spu_word_raw(base + 12), .result = read_spu_word_raw(base + 16),
-        .position = read_spu_word_raw(base + 20), .next_deadline = read_spu_word_raw(base + 24),
-        .detail = read_spu_word_raw(base + 28), .loops = state >> AFX_STATE_LOOPS_SHIFT
+        .position = out->position, .next_deadline = out->next_deadline,
+        .detail = out->detail, .loops = state >> AFX_STATE_LOOPS_SHIFT
     };
+    /* A free record, and one that runs or is parked as it was, is taken
+     * without its position, deadline and detail: no one is told them, and
+     * afx_instance_refresh() reads them on request. A loop, a pause, an end
+     * and a refused command report them. */
+    bool as_it_was = (copy.state == AFX_RUNNING || copy.state == AFX_PARKED) &&
+                     copy.result == AFX_OK && copy.loops == out->loops;
+    if (whole || (copy.state != AFX_FREE && !as_it_was)) {
+        copy.position = read_spu_word_raw(base + 20);
+        copy.next_deadline = read_spu_word_raw(base + 24);
+        copy.detail = read_spu_word_raw(base + 28);
+    }
     if (first != read_spu_word_raw(base) || (first & 1u)) return false;
     *out = copy;
     *last_epoch = first;
