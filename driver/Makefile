@@ -3,11 +3,12 @@ ifeq ($(origin CC),default)
 CC := clang
 endif
 CFLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
-smoke: build/test_protocol build/test_bank build/test_bank_trusted build/test_stream_clock build/test_dsp build/test_pan build/test_adx build/afx_validate
+smoke: build/test_protocol build/test_bank build/test_bank_trusted build/test_stream_clock build/test_stream_lent build/test_dsp build/test_pan build/test_adx build/afx_validate
 	./build/test_protocol ../firmware/aicaflow.drv
 	./build/test_bank
 	./build/test_bank_trusted
 	./build/test_stream_clock
+	./build/test_stream_lent
 	./build/test_dsp
 	./build/test_pan
 	./build/test_adx
@@ -35,6 +36,11 @@ build/test_bank build/test_bank_trusted: tests/test_bank.c tests/test_transport.
 build/test_stream_clock: tests/test_stream_clock.c tests/test_transport.c sh4/src/stream.c sh4/src/allocator.c sh4/src/dma.c sh4/src/flow.c sh4/src/instance.c sh4/src/seek.c sh4/src/ipc.c sh4/src/dsp.c sh4/src/dsp_prefabs.c sh4/src/dsp_scene.c sh4/src/scene.c sh4/src/bank.c common/firmware.c format/src/codec.c sh4/src/host_internal.h sh4/include/aicaflow/host.h sh4/include/aicaflow/stream.h format/include/aicaflow/codec.h include/aicaflow/protocol.h tests/stubs/dc/spu.h tests/stubs/dc/g2bus.h tests/stubs/dc/asic.h tests/stubs/kos/timer.h tests/stubs/kos/cache.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -D_GNU_SOURCE -pthread -Itests/stubs -Ish4/include -Iformat/include -Iinclude tests/test_stream_clock.c sh4/src/stream.c sh4/src/allocator.c sh4/src/dma.c sh4/src/flow.c sh4/src/instance.c sh4/src/seek.c sh4/src/ipc.c sh4/src/dsp.c sh4/src/dsp_prefabs.c sh4/src/dsp_scene.c sh4/src/scene.c sh4/src/bank.c common/firmware.c format/src/codec.c -lm -o $@
+
+# A lent write's transfers against a copied write's, on the same simulated transport.
+build/test_stream_lent: tests/test_stream_lent.c tests/test_transport.c sh4/src/stream.c sh4/src/allocator.c sh4/src/dma.c sh4/src/flow.c sh4/src/instance.c sh4/src/seek.c sh4/src/ipc.c sh4/src/dsp.c sh4/src/dsp_prefabs.c sh4/src/dsp_scene.c sh4/src/scene.c sh4/src/bank.c common/firmware.c format/src/codec.c sh4/src/host_internal.h sh4/include/aicaflow/host.h sh4/include/aicaflow/stream.h format/include/aicaflow/codec.h include/aicaflow/protocol.h tests/stubs/dc/spu.h tests/stubs/dc/g2bus.h tests/stubs/dc/asic.h tests/stubs/kos/timer.h tests/stubs/kos/cache.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -pthread -Itests/stubs -Ish4/include -Iformat/include -Iinclude tests/test_stream_lent.c sh4/src/stream.c sh4/src/allocator.c sh4/src/dma.c sh4/src/flow.c sh4/src/instance.c sh4/src/seek.c sh4/src/ipc.c sh4/src/dsp.c sh4/src/dsp_prefabs.c sh4/src/dsp_scene.c sh4/src/scene.c sh4/src/bank.c common/firmware.c format/src/codec.c -lm -o $@
 
 build/test_dsp: tests/test_dsp.c sh4/src/dsp.c sh4/src/dsp_prefabs.c sh4/include/aicaflow/dsp.h include/aicaflow/protocol.h
 	mkdir -p build

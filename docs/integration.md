@@ -312,7 +312,11 @@ afx_stream_close(stream);
 ```
 
 `afx_stream_write()` copies the data into staging buffers, and G2 DMA moves
-it to the rings just behind the play position. The play position comes from
+it to the rings just behind the play position. A program that keeps its own
+32-byte-aligned ring of decoded data can save that copy with
+`afx_stream_write_lent()`: the DMA then reads whole blocks from the program's
+buffers, which it must leave as they are while `afx_stream_lending()` returns
+nonzero. The play position comes from
 the firmware's timer, so it does not drift from the AICA's sample clock.
 `afx_stream_space()`, `_write()`, `_poll()`, `_flush()`, `_played()`,
 `_queued()` and `_underruns()` take no lock and do not sleep, so a vertical
