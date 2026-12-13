@@ -231,7 +231,8 @@ static void play_bounds(afx_stream_t *s, stream_clock_t *clock, uint64_t *low, u
 
 static int transfer_start(afx_stream_t *s) {
     const stream_transfer_t *t = &s->transfers[s->transfer_index];
-    dcache_wback_range((uintptr_t)t->source, t->bytes);
+    /* A lent batch's data was written back once, when it was planned. */
+    if (!s->batch_lent) dcache_wback_range((uintptr_t)t->source, t->bytes);
     return spu_dma_transfer((void *)t->source, t->address, t->bytes, 0, stream_dma_complete, s);
 }
 
@@ -306,9 +307,17 @@ static uint32_t batch_from(afx_stream_t *s, stream_clock_t *clock, const uint8_t
     s->batch_done = s->batch_stalled = false;
     s->batch_lent = lent;
     s->batch_bytes = bytes;
-    /* The channel may be taken, by an upload or another stream: try again at
-     * the next call, or when the upload's transfer or the stream's batch ends. */
-    if (transfer_start(s)) s->batch_bytes = 0;
+    if (lent)
+        for (uint32_t i = 0; i < count; ++i)
+            dcache_wback_range((uintptr_t)s->transfers[i].source, s->transfers[i].bytes);
+    /* The channel may be taken, by an upload or another stream. Staged data
+     * stays staged, and a batch of it is planned again later; a lent batch
+     * waits as it is, stalled, and starts when the transfer on the channel
+     * ends (stream_dma_kick) or at the stream's next call. */
+    if (transfer_start(s)) {
+        if (lent) s->batch_stalled = true;
+        else s->batch_bytes = 0;
+    }
     return s->batch_bytes;
 }
 
@@ -331,9 +340,17 @@ static void service(afx_stream_t *s, stream_clock_t *clock) {
 
 /* An upload's transfer or a stream's batch ended: the channel is free, until
  * the upload's next transfer, which waits while a stream's batch runs. A
- * stream in a call of its own moves its data on there. */
+ * stalled batch goes on first, then staged data starts. A stream in a call
+ * of its own moves its data on there. */
 static void stream_dma_kick(void) {
     stream_clock_t clock = {0};
+    for (uint32_t i = 0; i < AFX_STREAM_MAX_OPEN; ++i) {
+        afx_stream_t *s = &g_streams[i];
+        if (s->open && !s->in_call && s->batch_bytes && s->batch_stalled) {
+            s->batch_stalled = false;
+            if (transfer_start(s)) s->batch_stalled = true;
+        }
+    }
     for (uint32_t i = 0; i < AFX_STREAM_MAX_OPEN; ++i)
         if (g_streams[i].open && !g_streams[i].in_call) batch_start(&g_streams[i], &clock);
 }

@@ -18,7 +18,10 @@ host/firmware ABI are unchanged.
   staged and each channel's data is 32-byte aligned, the transfers read the
   whole blocks from the caller's buffers, and only a part block is staged.
   The batch counts as written but not yet committed until its last transfer
-  ends; `afx_stream_lending()` says when that is.
+  ends; `afx_stream_lending()` says when that is. A lent batch that finds
+  the channel busy, with another stream's batch or an upload, waits as it
+  is and starts when that transfer ends; stalled batches go before staged
+  ones there.
 - The play position is computed from the firmware's timer tick since the
   instance's start tick, 44 output samples to a tick, scaled by the pitch
   word. Both run off the AICA's sample clock. Writing stays one tick behind
