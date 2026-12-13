@@ -14,6 +14,14 @@ host/firmware ABI are unchanged.
 - `afx_stream_write()` copies planar data into SH-4 staging buffers. Whole
   32-byte blocks move to the rings by G2 DMA, chaining one transfer per
   channel (two across the wrap) from the completion interrupt.
+- `afx_stream_write_lent()` skips the copy where it can: when nothing is
+  staged and each channel's data is 32-byte aligned, the transfers read the
+  whole blocks from the caller's buffers, and only a part block is staged.
+  The batch counts as written but not yet committed until its last transfer
+  ends; `afx_stream_lending()` says when that is. A lent batch that finds
+  the channel busy, with another stream's batch or an upload, waits as it
+  is and starts when that transfer ends; stalled batches go before staged
+  ones there.
 - The play position is computed from the firmware's timer tick since the
   instance's start tick, 44 output samples to a tick, scaled by the pitch
   word. Both run off the AICA's sample clock. Writing stays one tick behind

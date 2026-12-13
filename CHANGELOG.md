@@ -7,6 +7,20 @@ the commit history.
 
 ### Added
 
+- `afx_stream_write_lent()` and `afx_stream_lending()`: a stream write whose
+  G2 DMA reads whole 32-byte blocks from the caller's aligned buffers, with
+  no copy into the stage; a part block, or data written while other data is
+  staged, is copied as `afx_stream_write()` copies it. A lent batch that
+  finds the channel busy waits for it rather than being copied, so a second
+  stream written in the same frame lends too. On a console on
+  13 December 2026, 736 stereo PCM16 frames a 16.7 ms tick (a KOS bench, as
+  a game's music writes them) took 12.6 µs a write in place of 57-59 µs.
+  With a mono stream written right after the stereo one, as ADX's server
+  takes its handles in turn, the two took 27 µs a tick in place of 82. In
+  SA2 on AICAflow, ADX's music, voices and movie sound through it took
+  12 µs a frame less to send, with the same sound, before lent batches
+  waited for the channel. Checked on the host
+  against `afx_stream_write()` (`driver/tests/test_stream_lent.c`).
 - ADX decoding, `<aicaflow/adx.h>`: CRI ADX's header, its predictor's
   coefficients and its blocks decoded to planar PCM16, the form
   `afx_stream_write()` takes. It opens no file; the program hands blocks

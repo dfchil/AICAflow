@@ -67,6 +67,13 @@ uint32_t afx_stream_space(afx_stream_t *stream);
  * (afx_stream_space() at most), or a negative afx_result_t. The data is
  * copied; any alignment will do. An ADPCM stream takes frames in pairs. */
 int afx_stream_write(afx_stream_t *stream, const void *const channel_data[], uint32_t frames);
+/* As afx_stream_write(), but whole blocks may go to the ring from
+ * channel_data itself, with no copy, when each buffer is 32-byte aligned and
+ * the stream has nothing staged. The caller then leaves that data as it is
+ * while afx_stream_lending() returns nonzero. */
+int afx_stream_write_lent(afx_stream_t *stream, const void *const channel_data[], uint32_t frames);
+/* Nonzero while a transfer reads data afx_stream_write_lent() was given. */
+int afx_stream_lending(afx_stream_t *stream);
 /* Moves staged data on towards the ring. afx_stream_write() does this too;
  * call it once a frame while nothing is written, so staged data still drains.
  * Returns 1 while data is staged or in transfer, 0 when all is in the ring. */

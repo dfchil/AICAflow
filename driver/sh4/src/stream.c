@@ -70,6 +70,8 @@ struct afx_stream {
     volatile uint32_t batch_bytes; /* Bytes per channel in transfer; zero for none. */
     volatile uint32_t transfer_index;
     volatile bool batch_done, batch_stalled;
+    /* The batch in transfer reads the caller's data, not the stage. */
+    bool batch_lent;
     uint32_t transfer_count;
     stream_transfer_t transfers[2u * AFX_STREAM_MAX_CHANNELS];
 };
@@ -229,7 +231,8 @@ static void play_bounds(afx_stream_t *s, stream_clock_t *clock, uint64_t *low, u
 
 static int transfer_start(afx_stream_t *s) {
     const stream_transfer_t *t = &s->transfers[s->transfer_index];
-    dcache_wback_range((uintptr_t)t->source, t->bytes);
+    /* A lent batch's data was written back once, when it was planned. */
+    if (!s->batch_lent) dcache_wback_range((uintptr_t)t->source, t->bytes);
     return spu_dma_transfer((void *)t->source, t->address, t->bytes, 0, stream_dma_complete, s);
 }
 
@@ -262,19 +265,22 @@ static void batch_finish(afx_stream_t *s) {
         if (transfer_start(s)) s->batch_stalled = true;
     }
     if (!s->batch_done) return;
-    for (uint32_t c = 0; c < s->channels; ++c)
-        memmove(s->stage[c], s->stage[c] + bytes, s->staged - bytes);
-    s->staged -= bytes;
+    if (!s->batch_lent) {
+        for (uint32_t c = 0; c < s->channels; ++c)
+            memmove(s->stage[c], s->stage[c] + bytes, s->staged - bytes);
+        s->staged -= bytes;
+    }
+    s->batch_lent = false;
     s->committed += bytes;
     s->starved = false;
     s->batch_done = false;
     s->batch_bytes = 0;
 }
 
-/* Starts moving the staged whole blocks the ring has room for. */
-static void batch_start(afx_stream_t *s, stream_clock_t *clock) {
+/* Starts moving the whole blocks of up to have bytes per channel from
+ * source[] that the ring has room for, and returns the bytes moving. */
+static uint32_t batch_from(afx_stream_t *s, stream_clock_t *clock, const uint8_t *const source[], uint32_t have, bool lent) {
     uint64_t low, high;
-    if (s->batch_bytes) return;
     play_bounds(s, clock, &low, &high);
     if (high > s->committed) {
         /* Playing may have passed the written data: resume ahead of it. */
@@ -284,25 +290,46 @@ static void batch_start(afx_stream_t *s, stream_clock_t *clock) {
     }
     uint64_t unplayed = s->committed - (low < s->committed ? low : s->committed);
     uint32_t room = unplayed < s->ring_bytes ? s->ring_bytes - (uint32_t)unplayed : 0;
-    uint32_t bytes = s->staged < room ? s->staged : room;
+    uint32_t bytes = have < room ? have : room;
     bytes &= ~(STREAM_BLOCK - 1u);
-    if (!bytes) return;
+    if (!bytes) return 0;
     uint32_t offset = ring_offset(s);
     uint32_t first = bytes < s->ring_bytes - offset ? bytes : s->ring_bytes - offset;
     uint32_t count = 0;
     for (uint32_t c = 0; c < s->channels; ++c) {
         uint32_t ring = s->ring_addr + c * s->ring_bytes;
-        s->transfers[count++] = (stream_transfer_t){ s->stage[c], ring + offset, first };
+        s->transfers[count++] = (stream_transfer_t){ source[c], ring + offset, first };
         if (bytes > first)
-            s->transfers[count++] = (stream_transfer_t){ s->stage[c] + first, ring, bytes - first };
+            s->transfers[count++] = (stream_transfer_t){ source[c] + first, ring, bytes - first };
     }
     s->transfer_count = count;
     s->transfer_index = 0;
     s->batch_done = s->batch_stalled = false;
+    s->batch_lent = lent;
     s->batch_bytes = bytes;
-    /* The channel may be taken, by an upload or another stream: try again at
-     * the next call, or when the upload's transfer or the stream's batch ends. */
-    if (transfer_start(s)) s->batch_bytes = 0;
+    if (lent)
+        for (uint32_t i = 0; i < count; ++i)
+            dcache_wback_range((uintptr_t)s->transfers[i].source, s->transfers[i].bytes);
+    /* The channel may be taken, by an upload or another stream. Staged data
+     * stays staged, and a batch of it is planned again later; a lent batch
+     * waits as it is, stalled, and starts when the transfer on the channel
+     * ends (stream_dma_kick) or at the stream's next call. */
+    if (transfer_start(s)) {
+        if (lent) s->batch_stalled = true;
+        else s->batch_bytes = 0;
+    }
+    return s->batch_bytes;
+}
+
+/* Starts moving the staged whole blocks the ring has room for. */
+static void batch_start(afx_stream_t *s, stream_clock_t *clock) {
+    if (s->batch_bytes) return;
+    (void)batch_from(s, clock, (const uint8_t *const *)s->stage, s->staged, false);
+}
+
+/* Bytes per channel written but not in the ring yet. */
+static uint32_t pending_bytes(const afx_stream_t *s) {
+    return s->staged + (s->batch_lent ? s->batch_bytes : 0u);
 }
 
 static void service(afx_stream_t *s, stream_clock_t *clock) {
@@ -313,9 +340,17 @@ static void service(afx_stream_t *s, stream_clock_t *clock) {
 
 /* An upload's transfer or a stream's batch ended: the channel is free, until
  * the upload's next transfer, which waits while a stream's batch runs. A
- * stream in a call of its own moves its data on there. */
+ * stalled batch goes on first, then staged data starts. A stream in a call
+ * of its own moves its data on there. */
 static void stream_dma_kick(void) {
     stream_clock_t clock = {0};
+    for (uint32_t i = 0; i < AFX_STREAM_MAX_OPEN; ++i) {
+        afx_stream_t *s = &g_streams[i];
+        if (s->open && !s->in_call && s->batch_bytes && s->batch_stalled) {
+            s->batch_stalled = false;
+            if (transfer_start(s)) s->batch_stalled = true;
+        }
+    }
     for (uint32_t i = 0; i < AFX_STREAM_MAX_OPEN; ++i)
         if (g_streams[i].open && !g_streams[i].in_call) batch_start(&g_streams[i], &clock);
 }
@@ -504,7 +539,7 @@ int afx_stream_close(afx_stream_t *stream) {
 static uint32_t space_bytes(afx_stream_t *s, stream_clock_t *clock) {
     uint64_t low, high;
     play_bounds(s, clock, &low, &high);
-    uint64_t unplayed = s->committed + s->staged - (low < s->committed ? low : s->committed);
+    uint64_t unplayed = s->committed + pending_bytes(s) - (low < s->committed ? low : s->committed);
     uint32_t room = unplayed < s->ring_bytes ? s->ring_bytes - (uint32_t)unplayed : 0;
     uint32_t stage = s->ring_bytes - s->staged;
     return room < stage ? room : stage;
@@ -539,12 +574,46 @@ int afx_stream_write(afx_stream_t *stream, const void *const channel_data[], uin
     return (int)frames;
 }
 
+int afx_stream_write_lent(afx_stream_t *stream, const void *const channel_data[], uint32_t frames) {
+    if (!valid(stream)) return -AFX_INVALID_HANDLE;
+    if (!channel_data) return -AFX_BAD_BOUNDS;
+    uint32_t misaligned = 0;
+    for (uint32_t c = 0; c < stream->channels; ++c) {
+        if (!channel_data[c]) return -AFX_BAD_BOUNDS;
+        misaligned |= (uint32_t)(uintptr_t)channel_data[c];
+    }
+    stream->in_call = true;
+    batch_finish(stream);
+    stream_clock_t clock = {0};
+    uint32_t space = (uint32_t)bytes_to_frames(stream, space_bytes(stream, &clock));
+    if (frames > space) frames = space;
+    if (stream->format == AFX_STREAM_ADPCM) frames &= ~1u;
+    uint32_t bytes = frames_to_bytes(stream, frames);
+    uint32_t lent = 0;
+    /* Whole blocks go to the ring from the caller's data when nothing
+     * written before is waiting; the rest is copied as afx_stream_write's. */
+    if (!stream->staged && !stream->batch_bytes && !(misaligned & (STREAM_BLOCK - 1u)))
+        lent = batch_from(stream, &clock, (const uint8_t *const *)channel_data, bytes, true);
+    if (bytes > lent) {
+        for (uint32_t c = 0; c < stream->channels; ++c)
+            memcpy(stream->stage[c] + stream->staged, (const uint8_t *)channel_data[c] + lent, bytes - lent);
+        stream->staged += bytes - lent;
+    }
+    service(stream, &clock);
+    stream->in_call = false;
+    return (int)frames;
+}
+
+int afx_stream_lending(afx_stream_t *stream) {
+    return valid(stream) && stream->batch_lent && stream->batch_bytes && !stream->batch_done;
+}
+
 int afx_stream_poll(afx_stream_t *stream) {
     if (!valid(stream)) return -AFX_INVALID_HANDLE;
     stream->in_call = true;
     stream_clock_t clock = {0};
     service(stream, &clock);
-    int pending = stream->staged != 0;
+    int pending = pending_bytes(stream) != 0;
     stream->in_call = false;
     return pending;
 }
@@ -581,7 +650,7 @@ uint32_t afx_stream_queued(afx_stream_t *stream) {
     stream->in_call = true;
     stream_clock_t clock = {0};
     play_bounds(stream, &clock, &low, &high);
-    uint64_t written = stream->committed + stream->staged;
+    uint64_t written = stream->committed + pending_bytes(stream);
     stream->in_call = false;
     return high < written ? (uint32_t)bytes_to_frames(stream, written - high) : 0;
 }

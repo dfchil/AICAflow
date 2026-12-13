@@ -26,6 +26,9 @@ static const uint8_t *expected_dma_source;
 static unsigned direct_dma_transfers;
 static unsigned asset_word_writes, asset_block_writes, map_word_writes;
 static unsigned dma_fail_at;
+/* Set, a start while a transfer runs is refused, as the console's channel
+ * refuses it; unset, such a start fails the test. */
+static int dma_refuse_busy;
 static size_t dma_max_size;
 static spu_dma_callback_t dma_callback;
 static void *dma_callback_data;
@@ -146,6 +149,7 @@ void spu_memset(uintptr_t address, uint32_t value, size_t size) {
 }
 int spu_dma_transfer(const void *source, uintptr_t address, size_t size, int block,
                      spu_dma_callback_t callback, void *data) {
+    if (dma_refuse_busy && dma_source) return -1;
     assert(!dma_source && source && !(address & 31u) && !((uintptr_t)source & 31u) &&
            !(size & 31u));
     assert(!block && callback);
