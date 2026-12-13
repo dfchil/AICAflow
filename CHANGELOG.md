@@ -196,6 +196,27 @@ the commit history.
 
 ### Changed
 
+- Commands are 32 bytes instead of 64, firmware ABI 15. The SH-4 writes a
+  command as eight words, which is what the G2 FIFO holds, so each public
+  call that queues one costs about 4 µs less. Timed on a console with
+  `make -C driver api-bench` against ABI 14: `afx_instance_activate()`
+  34.2 → 29.8 µs, `_patch()` 15.8 → 12.0, `_gain()` 15.0 → 11.0, `_stop()`
+  16.8 → 12.3. The ring holds 64 commands, so the queue keeps its size and
+  address. The opcode, flags and reference share one word, and ACTIVATE is
+  bit-packed. It is packed before the G2 lock is taken; only its start tick
+  goes in under the lock, as the low 16 bits of the deadline. The ARM7
+  widens them around its own clock. PATCH carries up to eight values and
+  LANE_SET up to 16 lanes in one command; `afx_instance_patch()` and
+  `afx_instance_lanes_set()` send two when a call needs more. The status
+  block grows to 96 bytes, so the observed slots, channel maps and ARM7
+  state start on 32-byte boundaries. Firmware and host move together
+  (docs/specs/ipc.md).
+- The SH-4's instance and asset slots are on 32 bytes, the SH-4's cache
+  line. An instance slot is 128 bytes, laid out so that what every call reads
+  fills its first line and the cached status its second. An asset slot is
+  96 bytes, and the asset table comes from `memalign()`.
+- The firmware indexes song sections with an add and a shift instead of a
+  multiply, which the ARM7DI does in up to four more cycles.
 - A stream reads the firmware's clock over G2 once in 64 ms, where every
   call to `afx_stream_write()`, `_space()`, `_poll()`, `_played()` and
   `_queued()` read it. In between it works the clock out from the host's

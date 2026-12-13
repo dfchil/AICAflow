@@ -7,7 +7,7 @@ ARM7 executor. Applications should use the public SH-4 API in
 driver/sh4/include/aicaflow/host.h, not write the queue directly. This document
 describes the wire contract used by that API.
 
-The current firmware ABI is 9 and its fixed layout ID is defined in
+The current firmware ABI is 15 and its fixed layout ID is defined in
 driver/include/aicaflow/protocol.h. Bootstrap rejects a firmware image that
 does not report matching values.
 
@@ -15,10 +15,10 @@ does not report matching values.
 
 | Region | Address | Owner | Purpose |
 | --- | ---: | --- | --- |
-| Status | 0x1fcec0 | ARM7 writes | ABI/layout, capabilities, timer, asset range, DSP result and stack margin |
-| Command queue | 0x1ff7c0 | SH-4 publishes; ARM7 consumes | 32 fixed-size commands; its header also holds the ARM7's event ring (Status reports below) |
-| Observed slots | 0x1fcf10 | ARM7 writes | durable state/result for up to 64 flow slots |
-| Channel maps | 0x1fd710 | SH-4 prepares | five 64-byte local-to-physical channel-map arenas |
+| Status | 0x1fcec0 | ARM7 writes | ABI/layout, capabilities, timer, asset range, DSP result and stack margin; 96 bytes |
+| Command queue | 0x1ff7c0 | SH-4 publishes; ARM7 consumes | 64 fixed-size commands; its header also holds the ARM7's event ring (Status reports below) |
+| Observed slots | 0x1fcf20 | ARM7 writes | durable state/result for up to 64 flow slots |
+| Channel maps | 0x1fd720 | SH-4 prepares | five 64-byte local-to-physical channel-map arenas |
 
 Each map entry is one byte: channel 0–63, or `0xff` for unused entries.
 Map allocations start on four-byte boundaries and round up to whole words so
@@ -30,22 +30,30 @@ The full placement, including private ARM7 state and stacks, is in
 [Memory layout](../memory.md). All fields are little-endian. The queue is
 single producer/single consumer: SH-4 advances head after publishing a command;
 ARM7 advances tail after consuming it.
-The ring holds 32 commands. A full ring returns `-AFX_IPC_FULL` without
+The ring holds 64 commands. A full ring returns `-AFX_IPC_FULL` without
 overwriting queued commands; callers may retry after ARM7 makes room. ARM7
 consumes at most eight commands per main-loop pass. Authored AFX events do not
 use this queue. ABI 8 requires rebuilding the host library and firmware together.
 
 ## Command record
 
-Every record is 64 bytes:
+Every record is 32 bytes, so the SH-4 writes it as eight words, which is
+what the G2 FIFO holds:
 
 | Offset | Size | Field |
 | ---: | ---: | --- |
-| 0 | 4 | opcode |
+| 0 | 4 | command word: opcode, flags and reference |
 | 4 | 4 | caller sequence |
-| 8 | 4 | instance/flow reference |
-| 12 | 4 | command flags |
-| 16 | 48 | opcode-specific payload |
+| 8 | 24 | opcode-specific payload |
+
+The command word (`AFX_CMD_WORD` in protocol.h) holds:
+
+| Bits | Field |
+| ---: | --- |
+| 0–3 | opcode |
+| 4–7 | command flags |
+| 8–15 | the reference's slot index + 1; 0 for none, `0xff` for the DSP scene (`AFX_DSP_SCENE_REFERENCE`) |
+| 16–31 | the reference's generation |
 
 Queueing means only that the SH-4 published the request. The ARM7 reports the
 outcome back (see Status reports below), and afx_instance_status() shows it. Handle
@@ -68,9 +76,13 @@ generation prevents stale instance references from targeting a recycled slot.
 | DSP_DISABLE | afx_dsp_scene_disable | Disable the scene and return its reserved ring. |
 
 NOP is reserved. The command payload layouts are the fixed C types
-afx_activation_t, afx_patch_payload_t, afx_rebuild_payload_t,
-afx_gain_payload_t, afx_tempo_payload_t, afx_lane_payload_t and afx_dsp_payload_t in protocol.h;
-each is exactly 48 bytes.
+afx_patch_payload_t, afx_rebuild_payload_t, afx_gain_payload_t,
+afx_tempo_payload_t, afx_lane_payload_t and afx_dsp_payload_t in protocol.h;
+each is exactly 24 bytes. ACTIVATE's afx_activation_t doesn't fit as it is:
+`afx_activation_pack()` packs its fields into the payload's first 190 bits,
+and `afx_activation_unpack()` reads them back (Activation below). A PATCH
+carries up to eight values and a LANE_SET up to 16 lanes; the host splits a
+larger call into two commands.
 
 DSP commands use flags=1. ENABLE supplies the allocated ring address and byte
 size (both zero for no ring), followed by ten zero words. ARM7 validates the
@@ -176,8 +188,40 @@ that slot's entry and fails with `AFX_BAD_SAMPLE` when the slot is empty or the
 offset lies past its bank. Without the flag, those bits stay part of a slot 0
 offset, as before.
 
-Activation encodes the bank base as a 16-bit address in 32-byte units and its
-size as a 32-bit byte count. REBUILD sample address words are bank-relative,
+ABI 15 halves the command record to 32 bytes and doubles the ring to 64
+records, so the queue keeps its 2,112 bytes and its address. The status block
+grows from 80 to 96 bytes, which puts the observed slots, the channel maps
+and the ARM7's private state on 32-byte boundaries. The opcode, flags and
+reference share one word; PATCH carries eight values instead of 22 and
+LANE_SET 16 lanes instead of 32. ACTIVATE is bit-packed, and its start tick is
+the low 16 bits of the deadline: the SH-4 reads the clock under the command's
+own G2 lock, and the ARM7 takes the deadline nearest its own clock with those
+bits. An ABI 14 host and ABI 15 firmware, or the reverse, refuse each other at
+bootstrap.
+
+## Activation
+
+ACTIVATE's payload holds these fields, from bit 0 of the payload's first
+little-endian word up (`AFX_ACTIVATION_FIELDS`); the 2 bits after them are zero:
+
+| Field | Bits | Meaning |
+| --- | ---: | --- |
+| image_units | 16 | image address / 32 |
+| start_tick_low | 16 | the deadline's low 16 bits |
+| bank_base_units | 16 | bank address / 32; zero without a bank |
+| runtime_units | 16 | a pool song's runtime block address / 32; else zero |
+| image_size | 21 | image bytes |
+| stream_offset | 21 | instruction stream offset in the image |
+| stream_size | 21 | instruction stream bytes |
+| bank_bytes | 21 | bank bytes; zero without a bank |
+| setup_count | 17 | setup templates, at most 65,536 |
+| map_offset | 9 | channel map address − the first map arena |
+| required_channels | 7 | local channels, 1–64 |
+| flags | 9 | `AFX_FLAG_*` |
+
+The setups start at the image's start, or after a song's image header
+with `AFX_FLAG_SONG`, so the payload doesn't carry their offset. The bank base
+is a 16-bit address in 32-byte units. REBUILD sample address words are bank-relative,
 not absolute AICA addresses. PATCH rejects CONTROL and SAMPLE_LOW. Firmware and host must be upgraded
 together. File layouts are unchanged, but AFX streams that PATCH CONTROL or
 SAMPLE_LOW are now rejected.

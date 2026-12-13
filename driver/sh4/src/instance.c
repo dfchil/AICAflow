@@ -148,9 +148,6 @@ static int activation_send(const activation_plan_t *plan, afx_instance_t *out) {
     afx_instance_slot_t *slot = &g_instances[plan->index];
     if (!slot->generation) slot->generation = 1;
     afx_instance_t reference = AFX_MAKE_HANDLE(plan->index, slot->generation);
-    /* ARM deadlines are absolute. A one-tick lead admits queue/G2 latency while
-     * preserving the authored deltas instead of making later flows catch up. */
-    uint32_t start_tick = read_spu_word(AFX_STATUS_ADDR + offsetof(afx_status_t, timer_ticks)) + 1u;
     afx_activation_t activation = {
         .image_base = flow->addr, .image_size = flow->size,
         .stream_offset = flow->stream_offset, .stream_size = flow->stream_size,
@@ -159,11 +156,25 @@ static int activation_send(const activation_plan_t *plan, afx_instance_t *out) {
         .channel_map = plan->map_address, .required_channels = plan->count,
         .flags = flow->flags & (AFX_FLAG_CONTROLLED | AFX_FLAG_MUSIC | AFX_FLAG_MUSIC_CHORUS |
                                 AFX_FLAG_LANES | AFX_FLAG_BANKS | AFX_FLAG_SONG | AFX_FLAG_POOL),
-        .start_tick = start_tick, .bank_base_units = (uint16_t)(plan->bank_base >> 5),
+        .bank_base_units = (uint16_t)(plan->bank_base >> 5),
         .runtime_units = (uint16_t)(plan->runtime >> 5), .bank_bytes = plan->bank_bytes
     };
-    uint32_t sequence = new_sequence();
-    int queued = enqueue(AFX_CMD_ACTIVATE, reference, sequence, 0, &activation, sizeof(activation));
+    uint32_t sequence = new_sequence(), start_tick = 0;
+    int queued;
+    /* A STOP or PAUSE that found the ring full was asked for before this. */
+    if (g_endings_held) endings_send();
+    uint32_t payload[AFX_CMD_PAYLOAD_WORDS];
+    if (!afx_activation_pack(&activation, payload)) {
+        queued = -AFX_BAD_BOUNDS;
+    } else {
+        /* ARM deadlines are absolute. A one-tick lead admits queue/G2 latency
+         * while preserving the authored deltas instead of making later flows
+         * catch up. The clock is read under the command's own lock. */
+        g2_lock_scoped();
+        start_tick = read_spu_word_raw(AFX_STATUS_ADDR + offsetof(afx_status_t, timer_ticks)) + 1u;
+        afx_activation_set_start_tick(payload, start_tick);
+        queued = queue_command_locked(AFX_CMD_ACTIVATE, reference, sequence, 0, payload, sizeof(payload));
+    }
     if (queued) {
         activation_unreserve(plan);
         return queued;
@@ -446,8 +457,24 @@ int afx_instance_patch(afx_instance_t instance, uint8_t local_channel,
         return -AFX_BAD_COMMAND;
     uint32_t count = afx_field_value_bytes(mask) / 2u;
     if (count && !values) return -AFX_BAD_BOUNDS;
-    afx_patch_payload_t patch = { .local_channel = local_channel, .mask = mask };
-    for (uint32_t i = 0; i < count; ++i) patch.values[i] = values[i];
+    /* A PATCH carries AFX_PATCH_VALUES values: more go as a second, for the
+     * fields after the first's. */
+    uint32_t first = mask;
+    if (count > AFX_PATCH_VALUES) {
+        if (!queue_has_room(2)) return -AFX_IPC_FULL;
+        first = 0;
+        for (uint32_t bits = mask, taken = 0; taken < AFX_PATCH_VALUES; ++taken) {
+            first |= bits & -bits;
+            bits &= bits - 1u;
+        }
+    }
+    afx_patch_payload_t patch = { .local_channel = local_channel, .mask = first };
+    uint32_t taken = count < AFX_PATCH_VALUES ? count : AFX_PATCH_VALUES;
+    for (uint32_t i = 0; i < taken; ++i) patch.values[i] = values[i];
+    int result = enqueue(AFX_CMD_PATCH, instance, new_sequence(), 0, &patch, sizeof(patch));
+    if (result || first == mask) return result;
+    patch = (afx_patch_payload_t){ .local_channel = local_channel, .mask = mask & ~first };
+    for (uint32_t i = taken; i < count; ++i) patch.values[i - taken] = values[i];
     return enqueue(AFX_CMD_PATCH, instance, new_sequence(), 0, &patch, sizeof(patch));
 }
 int afx_instance_gain(afx_instance_t instance, uint8_t gain) {
@@ -482,9 +509,18 @@ int afx_instance_lanes_set(afx_instance_t instance, uint32_t modifier,
     if (slot->pending && slot->status.state != AFX_FREE) return -AFX_BUSY;
     if (!(flow->flags & AFX_FLAG_LANES) || modifier >= AFX_LANE_MODIFIER_COUNT ||
         first_lane > AFX_MAX_FLOW_CHANNELS - 32u || !mask || !values) return -AFX_BAD_COMMAND;
-    afx_lane_payload_t request = { .first_lane = first_lane, .mask = mask };
-    memcpy(request.values, values, sizeof(request.values));
-    return enqueue(AFX_CMD_LANE_SET, instance, new_sequence(), modifier, &request, sizeof(request));
+    /* A LANE_SET carries AFX_LANE_SPAN lanes: the 32 go as up to two. */
+    uint32_t parts = !!(mask & 0xffffu) + !!(mask >> AFX_LANE_SPAN);
+    if (parts > 1 && !queue_has_room(parts)) return -AFX_IPC_FULL;
+    int result = AFX_OK;
+    for (uint32_t half = 0; half < 2 && !result; ++half) {
+        uint32_t bits = (mask >> (half * AFX_LANE_SPAN)) & 0xffffu;
+        if (!bits) continue;
+        afx_lane_payload_t request = { .first_lane = first_lane + half * AFX_LANE_SPAN, .mask = bits };
+        memcpy(request.values, values + half * AFX_LANE_SPAN, sizeof(request.values));
+        result = enqueue(AFX_CMD_LANE_SET, instance, new_sequence(), modifier, &request, sizeof(request));
+    }
+    return result;
 }
 /* Instances released since the end callback last ran, with their last status. */
 static struct ended_instance { afx_instance_t instance; afx_instance_status_t status; } g_ended[AFX_MAX_FLOW_SLOTS];

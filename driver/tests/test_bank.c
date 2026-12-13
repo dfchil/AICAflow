@@ -146,7 +146,7 @@ static void test_events(void) {
     observed(6, ev_other, AFX_RUNNING, 3, AFX_OK);
     irq_run_worker();
     /* It ended: the thread asked the firmware to recycle it. */
-    afx_cmd_t command = queued(queue_head() - 1);
+    queued_cmd_t command = queued(queue_head() - 1);
     assert(command.opcode == AFX_CMD_RECYCLE && command.reference == ev_instance);
     assert(g_instances[5].recycling && !ended_calls);
     drain_queue();
@@ -307,7 +307,7 @@ static void test_direct_bank_upload(void) {
 }
 
 static void test_queue_capacity(void) {
-    assert(AFX_CMD_QUEUE_CAPACITY == 32 && sizeof(afx_cmd_queue_t) == 2112);
+    assert(AFX_CMD_QUEUE_CAPACITY == 64 && sizeof(afx_cmd_queue_t) == 2112);
     uint8_t observed_before[AFX_MAX_FLOW_SLOTS * sizeof(afx_observed_t)];
     memcpy(observed_before, ram + AFX_OBSERVED_ADDR, sizeof(observed_before));
     assert(AFX_ASSET_MAX == 0x1fc800u + 1728u);
@@ -317,7 +317,7 @@ static void test_queue_capacity(void) {
         afx_write32(ram + AFX_QUEUE_ADDR, start);
         g_queue_head = start;
         afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), start);
-        for (unsigned i = 0; i < 32; ++i)
+        for (unsigned i = 0; i < AFX_CMD_QUEUE_CAPACITY; ++i)
             assert(enqueue(AFX_CMD_INSTANCE_GAIN, 1, i + 1, 0, NULL, 0) == AFX_OK);
         uint8_t before[sizeof(afx_cmd_queue_t)];
         memcpy(before, ram + AFX_QUEUE_ADDR, sizeof(before));
@@ -325,15 +325,15 @@ static void test_queue_capacity(void) {
         assert(!memcmp(before, ram + AFX_QUEUE_ADDR, sizeof(before)));
         /* One executor batch frees eight entries, including across counter wrap. */
         afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), start + 8u);
-        for (unsigned i = 32; i < 40; ++i)
+        for (unsigned i = AFX_CMD_QUEUE_CAPACITY; i < AFX_CMD_QUEUE_CAPACITY + 8u; ++i)
             assert(enqueue(AFX_CMD_INSTANCE_GAIN, 1, i + 1, 0, NULL, 0) == AFX_OK);
-        for (unsigned i = 8; i < 40; ++i) {
-            afx_cmd_t command = queued(start + i);
+        for (unsigned i = 8; i < AFX_CMD_QUEUE_CAPACITY + 8u; ++i) {
+            queued_cmd_t command = queued(start + i);
             assert(command.sequence == i + 1 && command.opcode == AFX_CMD_INSTANCE_GAIN);
         }
         assert(enqueue(AFX_CMD_STOP, 1, 99, 0, NULL, 0) == -AFX_IPC_FULL);
         /* The SH-4 owns head; a tail beyond it can only be firmware corruption. */
-        afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), start + 41u);
+        afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), start + AFX_CMD_QUEUE_CAPACITY + 9u);
         assert(enqueue(AFX_CMD_STOP, 1, 99, 0, NULL, 0) == -AFX_BAD_FIRMWARE);
     }
     afx_write32(ram + AFX_QUEUE_ADDR, 0);
@@ -437,7 +437,7 @@ static void test_generation_wraps(afx_asset_t flow) {
 }
 
 static void recycle(uint32_t index) {
-    afx_cmd_t command = queued(queue_head() - 1);
+    queued_cmd_t command = queued(queue_head() - 1);
     assert(command.opcode == AFX_CMD_RECYCLE);
     drain_queue();
     observed(index, 0, AFX_FREE, command.sequence, AFX_OK);
@@ -460,7 +460,7 @@ static void test_stop_behind_activate(afx_asset_t flow) {
     memcpy(maps, g_map_used, sizeof(maps));
     assert(g_available_channels != UINT64_MAX);
     assert(afx_instance_stop(instance) == AFX_OK && queue_head() == head + 1u);
-    afx_cmd_t stop = queued(head);
+    queued_cmd_t stop = queued(head);
     assert(stop.opcode == AFX_CMD_STOP && stop.reference == instance && stop.sequence > activation);
     assert(g_available_channels == UINT64_MAX && !memcmp(maps, g_map_used, sizeof(maps)));
     assert(afx_instance_stop(instance) == AFX_OK && queue_head() == head + 1u);
@@ -514,7 +514,7 @@ static void test_stop_held_back(afx_asset_t flow) {
     /* The ARM7 takes eight: the STOP goes ahead of the next gain. */
     afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), head + 8u);
     assert(afx_instance_gain(other, 2) == AFX_OK && !g_endings_held);
-    afx_cmd_t stop = queued(head + AFX_CMD_QUEUE_CAPACITY);
+    queued_cmd_t stop = queued(head + AFX_CMD_QUEUE_CAPACITY);
     assert(stop.opcode == AFX_CMD_STOP && stop.reference == instance);
     assert(queued(head + AFX_CMD_QUEUE_CAPACITY + 1).opcode == AFX_CMD_INSTANCE_GAIN);
     assert(g_available_channels == (available | mask));
@@ -798,9 +798,18 @@ static void test_relative_flow(const afx_bank_t *bank) {
         assert(afx_flow_seek_index_load_memory(flow, seek, bytes) == AFX_OK);
         afx_instance_t instance;
         assert(afx_instance_activate(flow, &instance) == AFX_OK);
-        afx_cmd_t command = queued(queue_head() - 1);
+        queued_cmd_t command = queued(queue_head() - 1);
         afx_activation_t activation;
-        memcpy(&activation, command.payload, sizeof(activation));
+        assert(afx_activation_unpack(command.payload_words, &activation));
+        /* The start tick set after packing is the one packing writes. */
+        uint32_t whole[AFX_CMD_PAYLOAD_WORDS], late[AFX_CMD_PAYLOAD_WORDS];
+        afx_activation_t ticked = activation;
+        ticked.start_tick = 0x1beefu;
+        assert(afx_activation_pack(&ticked, whole));
+        ticked.start_tick = 0;
+        assert(afx_activation_pack(&ticked, late));
+        afx_activation_set_start_tick(late, 0x1beefu);
+        assert(!memcmp(whole, late, sizeof(whole)));
         assert(((uint32_t)activation.bank_base_units << 5) == afx_asset_addr(bank->asset));
         assert(activation.bank_bytes == bank->bytes);
         uint32_t index = AFX_HANDLE_INDEX(instance);
@@ -842,7 +851,7 @@ static void test_relative_flow(const afx_bank_t *bank) {
     for (unsigned i = 0; i < 3; ++i) {
         afx_instance_t instance;
         assert(afx_instance_activate(flow, &instance) == AFX_OK);
-        afx_cmd_t command = queued(queue_head() - 1);
+        queued_cmd_t command = queued(queue_head() - 1);
         uint32_t index = AFX_HANDLE_INDEX(instance), selected = UINT32_MAX;
         observed(index, instance, AFX_PAUSED, command.sequence, AFX_OK);
         irq_run_worker();
@@ -941,9 +950,9 @@ static void test_flow_banks(void) {
         assert(afx_flow_seek_index_load_memory(flow, seek, sizeof(seek)) == AFX_OK);
         afx_instance_t instance;
         assert(afx_instance_activate(flow, &instance) == AFX_OK);
-        afx_cmd_t command = queued(queue_head() - 1);
+        queued_cmd_t command = queued(queue_head() - 1);
         afx_activation_t activation;
-        memcpy(&activation, command.payload, sizeof(activation));
+        assert(afx_activation_unpack(command.payload_words, &activation));
         assert(activation.flags == AFX_FLAG_BANKS);
         assert(((uint32_t)activation.bank_base_units << 5) == afx_asset_addr(core.asset));
         uint32_t index = AFX_HANDLE_INDEX(instance);
@@ -975,7 +984,7 @@ static void test_dsp_allocations(void) {
         assert(g_dsp_ring && !(g_dsp_ring & (AFX_DSP_RING_ALIGN - 1)));
         assert(afx_mem_stats(&during) == AFX_OK);
         assert(during.asset_limit == before.asset_limit && during.used_bytes == before.used_bytes + bytes);
-        afx_cmd_t command = queued(queue_head() - 1);
+        queued_cmd_t command = queued(queue_head() - 1);
         assert(command.opcode == AFX_CMD_DSP_ENABLE && command.flags == (1u | AFX_DSP_FLAG_HOST_INIT));
         assert(afx_read32(command.payload) == g_dsp_ring && afx_read32(command.payload + 4) == bytes);
         for (uint32_t offset = 0; offset < bytes; offset += 4)
@@ -1437,9 +1446,9 @@ static void test_songs(void) {
     assert(afx_mem_stats(&before) == AFX_OK);
     afx_instance_t instance = 0;
     assert(afx_instance_activate(song, &instance) == AFX_OK);
-    afx_cmd_t command = queued(queue_head() - 1);
+    queued_cmd_t command = queued(queue_head() - 1);
     afx_activation_t activation;
-    memcpy(&activation, command.payload, sizeof(activation));
+    assert(afx_activation_unpack(command.payload_words, &activation));
     assert(command.opcode == AFX_CMD_ACTIVATE && activation.required_channels == 2);
     assert(activation.flags == (AFX_FLAG_MUSIC | AFX_FLAG_SONG | AFX_FLAG_POOL));
     assert(activation.setups_offset == AFX_SONG_IMAGE_HEADER_BYTES && activation.setup_count == 1);
@@ -1484,7 +1493,7 @@ static void test_songs(void) {
     assert(g_assets[AFX_HANDLE_INDEX(song)].flags == (AFX_FLAG_MUSIC | AFX_FLAG_SONG));
     assert(afx_instance_activate(song, &instance) == AFX_OK);
     command = queued(queue_head() - 1);
-    memcpy(&activation, command.payload, sizeof(activation));
+    assert(afx_activation_unpack(command.payload_words, &activation));
     assert(activation.flags == (AFX_FLAG_MUSIC | AFX_FLAG_SONG) && !activation.runtime_units &&
            activation.required_channels == 1);
     assert(!g_instances[AFX_HANDLE_INDEX(instance)].runtime_addr);

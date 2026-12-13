@@ -308,10 +308,19 @@ static volatile afx_song_control_t *song_control(const volatile afx_runtime_slot
 static volatile afx_runtime_slot_t *song_executor(const volatile afx_runtime_slot_t *song, uint32_t e) {
     return (volatile afx_runtime_slot_t *)AICA_RAM(song->pc + AFX_SONG_EXECUTOR_OFFSET(e));
 }
+/* count * AFX_SONG_SECTION_BYTES as an add and a shift: ARM7DI's MUL takes
+ * up to four cycles more, and a register for the constant. The empty asm
+ * keeps GCC from folding them back into the MUL its arm7di costs prefer. */
+_Static_assert(AFX_SONG_SECTION_BYTES == 12u, "sections_bytes is count * 12");
+static inline uint32_t sections_bytes(uint32_t count) {
+    uint32_t triple = count + (count << 1);
+    __asm__("" : "+r"(triple));
+    return triple << 2;
+}
 /* Points an executor at the section the order plays at position. */
 static void song_enter(volatile afx_runtime_slot_t *x, uint32_t image, uint32_t position) {
     uint32_t section = *(volatile uint16_t *)AICA_RAM(image + SONG_FIELD(image, order_offset) + position * 2u);
-    uint32_t entry = image + SONG_FIELD(image, sections_offset) + section * AFX_SONG_SECTION_BYTES;
+    uint32_t entry = image + SONG_FIELD(image, sections_offset) + sections_bytes(section);
     x->stream_start = *(volatile uint32_t *)AICA_RAM(entry);
     x->pc = image + x->stream_start;
     x->end = x->pc + *(volatile uint32_t *)AICA_RAM(entry + 4u);
@@ -705,7 +714,7 @@ static int song_valid(const afx_activation_t *activate) {
                          ((activate->flags & AFX_FLAG_LANES) ? channels : 0);
     if (!sections || !order || order > AFX_SONG_MAX_ORDER || (loop != AFX_SONG_NO_LOOP && loop >= order) ||
         !channels || channels > AFX_MAX_FLOW_CHANNELS || (table & 3u) || (order_at & 1u) ||
-        table < lanes_end || !range(table, sections * AFX_SONG_SECTION_BYTES, size) ||
+        table < lanes_end || !range(table, sections_bytes(sections), size) ||
         !range(order_at, order * 2u, size) ||
         SONG_FIELD(image, streams_offset) != activate->stream_offset ||
         SONG_FIELD(image, streams_size) != activate->stream_size ||
@@ -716,7 +725,7 @@ static int song_valid(const afx_activation_t *activate) {
                                       activate->setup_count * AFX_SETUP_BYTES + local) >= AFX_MAX_FLOW_CHANNELS)
                 return 0;
     for (uint32_t i = 0; i < sections; ++i) {
-        uint32_t entry = image + table + i * AFX_SONG_SECTION_BYTES;
+        uint32_t entry = image + table + sections_bytes(i);
         uint32_t offset = *(volatile uint32_t *)AICA_RAM(entry), bytes = *(volatile uint32_t *)AICA_RAM(entry + 4u);
         if (!bytes || offset < activate->stream_offset ||
             !range(offset - activate->stream_offset, bytes, activate->stream_size)) return 0;
@@ -725,21 +734,23 @@ static int song_valid(const afx_activation_t *activate) {
         if (*(volatile uint16_t *)AICA_RAM(image + order_at + i * 2u) >= sections) return 0;
     return 1;
 }
-static void activation(uint32_t reference, uint32_t sequence, const uint8_t payload[48]) {
+static void activation(uint32_t reference, uint32_t sequence, const uint32_t payload[AFX_CMD_PAYLOAD_WORDS]) {
     STATUS->reserved = 0xa1010000u;
     afx_activation_t activate;
     uint32_t index = reference_index(reference);
     if (index >= AFX_MAX_FLOW_SLOTS) return;
-    /* Byte access is alias-safe for the mixed-width activation fields. */
-    for (uint32_t i = 0; i < sizeof(activate); ++i)
-        ((uint8_t *)&activate)[i] = payload[i];
+    int packed = afx_activation_unpack(payload, &activate);
+    /* The start tick's low 16 bits, widened to the deadline nearest the
+     * clock: the host read the clock a moment before. */
+    uint32_t now = *CLOCK;
+    activate.start_tick = now + (uint32_t)(int32_t)(int16_t)(uint16_t)(activate.start_tick - now);
     STATUS->reserved = 0xa1020000u;
 
     STATUS->reserved = 0xa1030000u;
     uint32_t bank_base = (uint32_t)activate.bank_base_units << AFX_BANK_ADDRESS_UNIT_SHIFT;
     int song = (activate.flags & AFX_FLAG_SONG) != 0, pool = (activate.flags & AFX_FLAG_POOL) != 0;
     uint32_t runtime = (uint32_t)activate.runtime_units << 5;
-    if (contexts[index].reference || (pool && !song) || !pool != !activate.runtime_units ||
+    if (!packed || contexts[index].reference || (pool && !song) || !pool != !activate.runtime_units ||
         (pool && (runtime < AICA_ASSET_BASE ||
                   !asset_range(runtime, AFX_SONG_RUNTIME_BYTES(activate.flags & AFX_FLAG_LANES)))) ||
         (!activate.bank_bytes && bank_base) ||
@@ -895,7 +906,7 @@ static void lifecycle(uint32_t opcode, uint32_t reference, uint32_t sequence) {
             stream_position(index, context), context->deadline, 0);
 }
 static void rebuild(uint32_t reference, uint32_t sequence, uint32_t flags,
-                    const uint8_t payload[48]) {
+                    const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
     uint32_t index = reference_index(reference);
     if (index >= AFX_MAX_FLOW_SLOTS) return;
     afx_rebuild_payload_t request;
@@ -912,12 +923,10 @@ static void rebuild(uint32_t reference, uint32_t sequence, uint32_t flags,
         uint32_t image = context->image_base;
         uint32_t section = *(volatile uint16_t *)AICA_RAM(image + SONG_FIELD(image, order_offset) + order * 2u);
         section_bytes = *(volatile uint32_t *)AICA_RAM(image + SONG_FIELD(image, sections_offset) +
-                                               section * AFX_SONG_SECTION_BYTES + 4u);
+                                               sections_bytes(section) + 4u);
     }
     if (context->reference != reference || context->state != AFX_PAUSED ||
-        (flags & ~AFX_REBUILD_RUN) || request.reserved[0] || request.reserved[1] ||
-        request.reserved[2] || request.reserved[3] || request.reserved[4] ||
-        request.reserved[5] || request.reserved[6] ||
+        (flags & ~AFX_REBUILD_RUN) || request.reserved[0] ||
         request.state_count > (pool ? 0u : context->channels) ||
         !asset_range(request.states_address, request.state_count * sizeof(afx_restore_channel_t)) ||
         (song ? offset >= section_bytes :
@@ -987,7 +996,7 @@ static void rebuild(uint32_t reference, uint32_t sequence, uint32_t flags,
     publish(index, reference, state_word(context), sequence, AFX_OK,
             request.stream_position, request.next_deadline, context->max_lateness);
 }
-static void patch(uint32_t reference, uint32_t sequence, const uint8_t payload[48]) {
+static void patch(uint32_t reference, uint32_t sequence, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
     uint32_t index = reference_index(reference);
     if (index >= AFX_MAX_FLOW_SLOTS) return;
     afx_patch_payload_t request;
@@ -1000,8 +1009,8 @@ static void patch(uint32_t reference, uint32_t sequence, const uint8_t payload[4
     if ((context->state != AFX_RUNNING && context->state != AFX_PARKED) ||
         (context->flags & AFX_FLAG_POOL) ||
         request.reserved[0] || request.reserved[1] || request.reserved[2] ||
-        request.reserved_tail || request.local_channel >= context->channels ||
-        (request.mask & ~AFX_PATCH_FIELD_MASK)) {
+        request.local_channel >= context->channels || (request.mask & ~AFX_PATCH_FIELD_MASK) ||
+        afx_field_value_bytes(request.mask) > sizeof(request.values)) {
         publish(index, reference, state_word(context), sequence, AFX_BAD_COMMAND,
                 stream_position(index, context), context->deadline, request.local_channel);
         return;
@@ -1026,15 +1035,13 @@ static void patch(uint32_t reference, uint32_t sequence, const uint8_t payload[4
                 stream_position(index, context), context->deadline, request.local_channel);
     else if (unsounded) voice_held[physical] |= request.mask;
 }
-static void set_instance_gain(uint32_t reference, const uint8_t payload[48]) {
+static void set_instance_gain(uint32_t reference, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
     afx_gain_payload_t request;
     uint32_t index = reference_index(reference);
     for (uint32_t i = 0; i < sizeof(request) / 4; ++i)
         ((uint32_t *)&request)[i] = ((const uint32_t *)payload)[i];
     if (index >= AFX_MAX_FLOW_SLOTS || request.gain > 255 || request.reserved[0] ||
-        request.reserved[1] || request.reserved[2] || request.reserved[3] || request.reserved[4] ||
-        request.reserved[5] || request.reserved[6] || request.reserved[7] || request.reserved[8] ||
-        request.reserved[9] || request.reserved[10]) return;
+        request.reserved[1] || request.reserved[2] || request.reserved[3] || request.reserved[4]) return;
     volatile afx_runtime_slot_t *context = &contexts[index];
     if (context->reference != reference) return;
     context->gain = (uint8_t)request.gain;
@@ -1047,14 +1054,14 @@ static void set_instance_gain(uint32_t reference, const uint8_t payload[48]) {
         }
     }
 }
-static void set_instance_tempo(uint32_t reference, const uint8_t payload[48]) {
+static void set_instance_tempo(uint32_t reference, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
     afx_tempo_payload_t request;
     uint32_t index = reference_index(reference);
     for (uint32_t i = 0; i < sizeof(request) / 4; ++i)
         ((uint32_t *)&request)[i] = ((const uint32_t *)payload)[i];
     if (index >= AFX_MAX_FLOW_SLOTS || request.period_q8_8 < AFX_TEMPO_MIN ||
         request.period_q8_8 > AFX_TEMPO_MAX) return;
-    for (uint32_t i = 0; i < 11u; ++i) if (request.reserved[i]) return;
+    for (uint32_t i = 0; i < 5u; ++i) if (request.reserved[i]) return;
     volatile afx_runtime_slot_t *context = &contexts[index];
     if (context->reference != reference) return;
     context->tempo_period_q8_8 = request.period_q8_8;
@@ -1062,29 +1069,29 @@ static void set_instance_tempo(uint32_t reference, const uint8_t payload[48]) {
         song_executor(context, 0)->tempo_period_q8_8 =
             song_executor(context, 1)->tempo_period_q8_8 = request.period_q8_8;
 }
-static void set_lanes(uint32_t reference, uint32_t modifier, const uint8_t payload[48]) {
+static void set_lanes(uint32_t reference, uint32_t modifier, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
     afx_lane_payload_t request;
     uint32_t index = reference_index(reference);
     for (uint32_t i = 0; i < sizeof(request) / 4; ++i)
         ((uint32_t *)&request)[i] = ((const uint32_t *)payload)[i];
     if (index >= AFX_MAX_FLOW_SLOTS || modifier >= AFX_LANE_MODIFIER_COUNT ||
-        request.reserved[0] || request.reserved[1]) return;
+        (request.mask >> AFX_LANE_SPAN)) return;
     volatile afx_runtime_slot_t *context = &contexts[index];
     uint32_t lanes = context->lane_count;
     if (context->reference != reference || !(context->flags & AFX_FLAG_LANES) ||
         request.first_lane >= lanes ||
-        (lanes - request.first_lane < 32u && request.mask >> (lanes - request.first_lane))) return;
+        (lanes - request.first_lane < AFX_LANE_SPAN && request.mask >> (lanes - request.first_lane))) return;
     if (context->flags & AFX_FLAG_POOL) {
         /* Voices that take a lane later start from the song's values. */
         volatile uint8_t *values = (volatile uint8_t *)AICA_RAM(context->pc + AFX_SONG_LANES_OFFSET + modifier * 64u);
-        for (uint32_t i = 0; i < 32u && request.first_lane + i < lanes; ++i)
+        for (uint32_t i = 0; i < AFX_LANE_SPAN && request.first_lane + i < lanes; ++i)
             if (request.mask & (1u << i)) values[request.first_lane + i] = request.values[i];
     }
     for (uint32_t local = 0; local < context->channels; ++local) {
         uint32_t physical;
         if (!physical_channel(context, local, &physical)) continue;
         uint32_t lane = voice_lane_id[physical];
-        if (lane < request.first_lane || lane - request.first_lane >= 32u ||
+        if (lane < request.first_lane || lane - request.first_lane >= AFX_LANE_SPAN ||
             !(request.mask & (1u << (lane - request.first_lane)))) continue;
         uint8_t value = request.values[lane - request.first_lane];
         if (modifier == AFX_LANE_GAIN) {
@@ -1119,13 +1126,13 @@ static void scene_result(uint32_t sequence, uint32_t result) {
     STATUS->dsp_sequence = sequence;
 }
 static void dsp_control(uint32_t opcode, uint32_t reference, uint32_t sequence,
-                        uint32_t flags, const uint8_t payload[48]) {
+                        uint32_t flags, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
     afx_dsp_payload_t request;
     for (uint32_t i = 0; i < sizeof(request); ++i) ((uint8_t *)&request)[i] = payload[i];
     uint32_t rbl = 0;
     while (rbl < 3 && request.ring_bytes > ((uint32_t)AFX_DSP_MIN_BYTES << rbl)) ++rbl;
     uint32_t reserved = 0;
-    for (uint32_t i = 0; i < 10; ++i) reserved |= request.reserved[i];
+    for (uint32_t i = 0; i < 4; ++i) reserved |= request.reserved[i];
     if (reference != AFX_DSP_SCENE_REFERENCE ||
         (flags != 1 && !(opcode == AFX_CMD_DSP_ENABLE && flags == (1u | AFX_DSP_FLAG_HOST_INIT))) || reserved ||
         (opcode == AFX_CMD_DSP_DISABLE && (request.ring_address || request.ring_bytes)) ||
@@ -1156,41 +1163,43 @@ static void dsp_control(uint32_t opcode, uint32_t reference, uint32_t sequence,
     scene_result(sequence, AFX_OK);
 }
 static void process_command(const afx_cmd_t *command) {
-    STATUS->reserved = 0xa1000000u | command->opcode;
-    switch (command->opcode) {
+    uint32_t opcode = AFX_CMD_WORD_OPCODE(command->word), flags = AFX_CMD_WORD_FLAGS(command->word);
+    uint32_t reference = AFX_CMD_WORD_REFERENCE(command->word);
+    STATUS->reserved = 0xa1000000u | opcode;
+    switch (opcode) {
     case AFX_CMD_ACTIVATE:
-        activation(command->reference, command->sequence, command->payload);
+        activation(reference, command->sequence, command->payload_words);
         break;
     case AFX_CMD_STOP:
     case AFX_CMD_PAUSE:
     case AFX_CMD_RECYCLE:
-        lifecycle(command->opcode, command->reference, command->sequence);
+        lifecycle(opcode, reference, command->sequence);
         break;
     case AFX_CMD_PATCH:
-        patch(command->reference, command->sequence, command->payload);
+        patch(reference, command->sequence, command->payload);
         break;
     case AFX_CMD_REBUILD:
-        rebuild(command->reference, command->sequence, command->flags, command->payload);
+        rebuild(reference, command->sequence, flags, command->payload);
         break;
     case AFX_CMD_INSTANCE_GAIN:
-        set_instance_gain(command->reference, command->payload);
+        set_instance_gain(reference, command->payload);
         break;
     case AFX_CMD_INSTANCE_TEMPO:
-        set_instance_tempo(command->reference, command->payload);
+        set_instance_tempo(reference, command->payload);
         break;
     case AFX_CMD_LANE_SET:
-        set_lanes(command->reference, command->flags, command->payload);
+        set_lanes(reference, flags, command->payload);
         break;
     case AFX_CMD_DSP_ENABLE:
     case AFX_CMD_DSP_DISABLE:
-        dsp_control(command->opcode, command->reference, command->sequence,
-                    command->flags, command->payload);
+        dsp_control(opcode, reference, command->sequence,
+                    flags, command->payload);
         break;
     default: {
-        uint32_t index = reference_index(command->reference);
+        uint32_t index = reference_index(reference);
         if (index < AFX_MAX_FLOW_SLOTS)
-            publish(index, command->reference, AFX_ERROR, command->sequence,
-                    AFX_UNSUPPORTED, 0, 0, command->opcode);
+            publish(index, reference, AFX_ERROR, command->sequence,
+                    AFX_UNSUPPORTED, 0, 0, opcode);
         break;
     }
     }
