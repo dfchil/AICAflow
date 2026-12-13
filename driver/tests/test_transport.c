@@ -260,13 +260,29 @@ static __attribute__((unused)) void observed_position(uint32_t index, uint32_t p
     afx_write32(record + 20, position);
     afx_write32(record, (epoch | 1u) + 1u);
 }
+/* A queued command with its word taken apart, as the tests read it. */
+typedef struct {
+    uint32_t opcode, sequence, reference, flags;
+    union {
+        uint8_t payload[AFX_CMD_PAYLOAD_BYTES];
+        uint32_t payload_words[AFX_CMD_PAYLOAD_WORDS];
+    };
+} queued_cmd_t;
+static queued_cmd_t queued_at(uint32_t index) {
+    afx_cmd_t command;
+    memcpy(&command, ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands) +
+           (index & (AFX_CMD_QUEUE_CAPACITY - 1u)) * sizeof(command), sizeof(command));
+    queued_cmd_t out = { .opcode = AFX_CMD_WORD_OPCODE(command.word), .sequence = command.sequence,
+                         .reference = AFX_CMD_WORD_REFERENCE(command.word),
+                         .flags = AFX_CMD_WORD_FLAGS(command.word) };
+    memcpy(out.payload, command.payload, sizeof(out.payload));
+    return out;
+}
 void thd_sleep(uint32_t milliseconds) {
     (void)milliseconds;
     if (!sleep_observe_reference && !auto_dsp_ack) return;
     uint32_t head = afx_read32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, head));
-    afx_cmd_t command;
-    memcpy(&command, ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands) +
-           ((head - 1u) & (AFX_CMD_QUEUE_CAPACITY - 1u)) * sizeof(command), sizeof(command));
+    queued_cmd_t command = queued_at(head - 1u);
     uint32_t reference = sleep_observe_reference ? sleep_observe_reference : command.reference;
     sleep_observe_reference = 0;
     if (reference == AFX_DSP_SCENE_REFERENCE) {
@@ -275,11 +291,8 @@ void thd_sleep(uint32_t milliseconds) {
         afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), head);
     } else observed(0, reference, AFX_RUNNING, command.sequence, AFX_OK);
 }
-static __attribute__((unused)) afx_cmd_t queued(uint32_t index) {
-    afx_cmd_t command;
-    memcpy(&command, ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands) +
-           (index & (AFX_CMD_QUEUE_CAPACITY - 1u)) * sizeof(command), sizeof(command));
-    return command;
+static __attribute__((unused)) queued_cmd_t queued(uint32_t index) {
+    return queued_at(index);
 }
 static __attribute__((unused)) uint32_t queue_head(void) {
     return afx_read32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, head));

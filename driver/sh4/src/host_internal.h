@@ -224,6 +224,9 @@ int enqueue(uint32_t opcode, uint32_t reference, uint32_t sequence,
 /* Queues one command as it is: -AFX_IPC_FULL when the ring has no room. */
 int queue_command(uint32_t opcode, uint32_t reference, uint32_t sequence,
                   uint32_t flags, const void *payload, uint32_t payload_size);
+/* The same, for a caller holding g2_lock_scoped(). */
+int queue_command_locked(uint32_t opcode, uint32_t reference, uint32_t sequence,
+                         uint32_t flags, const void *payload, uint32_t payload_size);
 /* Whether the ring has room for this many more commands. */
 bool queue_has_room(uint32_t commands);
 /* Queues the STOPs and PAUSEs a full ring held back, in slot order, until it is full again. */

@@ -136,13 +136,12 @@ bool queue_has_room(uint32_t commands) {
         g_queue_tail_seen = g2_read_32_raw(g_spu_base + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail));
     return g_queue_head - g_queue_tail_seen <= AFX_CMD_QUEUE_CAPACITY - commands;
 }
-int queue_command(uint32_t opcode, uint32_t reference, uint32_t sequence,
-                  uint32_t flags, const void *payload, uint32_t payload_size) {
-    if (!g_ready || !g_lifecycle || payload_size > 48) return -AFX_UNSUPPORTED;
-    /* The AICA sees the command only after the G2 FIFO has drained. This is
-     * the same payload-then-head discipline as KOS's sound command queue. */
-    g2_lock_scoped();
-    int result = AFX_OK;
+/* One command into the ring, by a caller holding g2_lock_scoped(). */
+int queue_command_locked(uint32_t opcode, uint32_t reference, uint32_t sequence,
+                         uint32_t flags, const void *payload, uint32_t payload_size) {
+    if (!g_ready || !g_lifecycle || payload_size > AFX_CMD_PAYLOAD_BYTES) return -AFX_UNSUPPORTED;
+    if (opcode > AFX_CMD_OPCODE_MAX || flags > AFX_CMD_FLAGS_MAX || !AFX_CMD_REFERENCE_OK(reference))
+        return -AFX_BAD_COMMAND;
     uint32_t head = g_queue_head;
     /* Only the ARM7 advances tail, so the last value read is a lower bound on
      * it: room seen then is still there. Tail is read back over G2 only when
@@ -150,24 +149,29 @@ int queue_command(uint32_t opcode, uint32_t reference, uint32_t sequence,
     if (head - g_queue_tail_seen >= AFX_CMD_QUEUE_CAPACITY)
         g_queue_tail_seen = g2_read_32_raw(g_spu_base + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail));
     uint32_t tail = g_queue_tail_seen;
-    if (head - tail > AFX_CMD_QUEUE_CAPACITY) result = -AFX_BAD_FIRMWARE;
-    else if (head - tail == AFX_CMD_QUEUE_CAPACITY) result = -AFX_IPC_FULL;
-    else {
-        afx_cmd_t command = { .opcode = opcode, .sequence = sequence,
-                              .reference = reference, .flags = flags };
-        if (payload_size) memcpy(command.payload, payload, payload_size);
-        uint32_t address = AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands) +
-                           (head & (AFX_CMD_QUEUE_CAPACITY - 1u)) * sizeof(command);
-        const uint32_t *words = (const uint32_t *)&command;
-        for (uint32_t i = 0; i < sizeof(command) / 4; ++i) {
-            if (!(i & 7u)) g2_fifo_wait();
-            g2_write_32_raw(g_spu_base + address + i * 4, words[i]);
-        }
-        g2_fifo_wait();
-        g2_write_32_raw(g_spu_base + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, head), head + 1u);
-        g_queue_head = head + 1u;
-    }
-    return result;
+    if (head - tail > AFX_CMD_QUEUE_CAPACITY) return -AFX_BAD_FIRMWARE;
+    if (head - tail == AFX_CMD_QUEUE_CAPACITY) return -AFX_IPC_FULL;
+    afx_cmd_t command __attribute__((aligned(32))) = {
+        .word = AFX_CMD_WORD(opcode, flags, reference), .sequence = sequence };
+    if (payload_size) memcpy(command.payload, payload, payload_size);
+    uint32_t address = g_spu_base + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands) +
+                       (head & (AFX_CMD_QUEUE_CAPACITY - 1u)) * sizeof(command);
+    const uint32_t *words = (const uint32_t *)&command;
+    /* The AICA sees the command only after the G2 FIFO has drained: the
+     * payload, then the head, as KOS's sound command queue does. A command is
+     * the eight words the FIFO holds. */
+    g2_fifo_wait();
+    for (uint32_t i = 0; i < sizeof(command) / 4; ++i) g2_write_32_raw(address + i * 4, words[i]);
+    g2_fifo_wait();
+    g2_write_32_raw(g_spu_base + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, head), head + 1u);
+    g_queue_head = head + 1u;
+    return AFX_OK;
+}
+int queue_command(uint32_t opcode, uint32_t reference, uint32_t sequence,
+                  uint32_t flags, const void *payload, uint32_t payload_size) {
+    if (!g_ready || !g_lifecycle) return -AFX_UNSUPPORTED;
+    g2_lock_scoped();
+    return queue_command_locked(opcode, reference, sequence, flags, payload, payload_size);
 }
 bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *out) {
     if (index >= AFX_MAX_FLOW_SLOTS || !last_epoch || !out) return false;

@@ -16,13 +16,13 @@ flowchart TB
     direction TB
     firmware["0x000000–__asset_base\nARM7 vectors, firmware code and initialized data"]
     assets["__asset_base–0x1fcebf\nSH-4 arena: AFB, AFX and optional DSP ring allocations"]
-    status["0x1fcec0–0x1fcf0f\nARM7 status"]
-    observed["0x1fcf10–0x1fd70f\nARM7 → SH-4 observed instance state"]
-    maps["0x1fd710–0x1fd84f\nfive 64-byte channel-map arenas"]
-    private["0x1fd850–0x1feb9f\nARM7 private runtime state"]
+    status["0x1fcec0–0x1fcf1f\nARM7 status"]
+    observed["0x1fcf20–0x1fd71f\nARM7 → SH-4 observed instance state"]
+    maps["0x1fd720–0x1fd85f\nfive 64-byte channel-map arenas"]
+    private["0x1fd860–0x1fedf3\nARM7 private runtime state"]
     stacks["0x1ff000–0x1ff5ff\nARM7 SVC/FIQ/IRQ/ABT/UND stacks"]
     clock["0x1ff7a0–0x1ff7bf\nshared timer/clock words"]
-    queue["0x1ff7c0–0x1fffff\nSH-4 → ARM7 queue: 32 commands + header\nwith the ARM7 → SH-4 event ring"]
+    queue["0x1ff7c0–0x1fffff\nSH-4 → ARM7 queue: 64 commands + header\nwith the ARM7 → SH-4 event ring"]
   end
   firmware --> assets --> status --> observed --> maps --> private --> stacks --> clock --> queue
 ```

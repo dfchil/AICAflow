@@ -5,7 +5,11 @@
 #include <aicaflow/limits.h>
 #include <aicaflow/result.h>
 
-/* ABI 14: songs (AFX_FLAG_SONG): sections in an order, joined by NEXT and
+/* ABI 15: a command is 32 bytes, an 8-byte header and a 24-byte payload,
+ * and the ring holds 64 of them; ACTIVATE packs its fields into bits, with
+ * the low 16 bits of its start tick; a PATCH carries up to 8 values and a
+ * LANE_SET 16 lanes; the status block is 96 bytes, so that the observed
+ * records, channel maps and runtime slots after it start on 32 bytes. ABI 14: songs (AFX_FLAG_SONG): sections in an order, joined by NEXT and
  * playing from a voice pool with a runtime block per instance when a join
  * starts a new play (AFX_FLAG_POOL); LOOP is gone, which an ABI 13 firmware
  * still runs; ABI 13: a flow with AFX_FLAG_BANKS plays samples from up to four banks,
@@ -18,10 +22,10 @@
  * bank-relative playback, compact state and allocated DSP rings.
  * Firmware/host must match.
  * Shared with the assembler and linker. All wire integers are LE. */
-#define AFX_ABI_VERSION 14
+#define AFX_ABI_VERSION 15
 #define AFX_FIRMWARE_MAGIC 0x32524641
 #define AFX_STATUS_MAGIC 0x32534641
-#define AFX_LAYOUT_ID 0x20261009
+#define AFX_LAYOUT_ID 0x20261213
 #define AFX_FIRMWARE_INFO_OFFSET 0x20
 #define AFX_FIRMWARE_INFO_BYTES 32
 #define AFX_AICA_RAM_SIZE 0x200000
@@ -45,11 +49,13 @@
 #define AFX_BANK_TABLE_ENTRY(base, bytes) \
     (((uint32_t)(base) >> 5) | ((((uint32_t)(bytes) + 31u) >> 5) << 16))
 #define AFX_STATUS_ADDR AFX_CONTROL_BASE
-#define AFX_STATUS_BYTES 80
+#define AFX_STATUS_BYTES 96
 /* Keep the producer, consumer and command array on 32-byte boundaries. */
 #define AFX_QUEUE_ADDR (AFX_AICA_RAM_SIZE - AFX_QUEUE_HEADER_BYTES - AFX_CMD_QUEUE_CAPACITY * AFX_CMD_BYTES)
-#define AFX_CMD_QUEUE_CAPACITY 32
-#define AFX_CMD_BYTES 64
+#define AFX_CMD_QUEUE_CAPACITY 64
+#define AFX_CMD_BYTES 32
+#define AFX_CMD_PAYLOAD_BYTES 24
+#define AFX_CMD_PAYLOAD_WORDS (AFX_CMD_PAYLOAD_BYTES / 4)
 #define AFX_QUEUE_HEADER_BYTES 64
 #define AFX_OBSERVED_ADDR (AFX_STATUS_ADDR + AFX_STATUS_BYTES)
 #define AFX_OBSERVED_BYTES 32
@@ -132,12 +138,34 @@ typedef struct {
 } afx_firmware_info_t;
 
 typedef struct {
-    uint32_t opcode; /* AFX_CMD_* operation. */
+    uint32_t word; /* AFX_CMD_WORD: opcode, flags and reference. */
     uint32_t sequence; /* Host-assigned command sequence for completion matching. */
-    uint32_t reference; /* Instance handle, or AFX_DSP_SCENE_REFERENCE. */
-    uint32_t flags; /* Opcode-specific options; zero when unused. */
-    uint8_t payload[48]; /* Opcode-specific payload; unused bytes are zero. */
+    union { /* Opcode-specific payload; unused bytes are zero. */
+        uint8_t payload[AFX_CMD_PAYLOAD_BYTES];
+        uint32_t payload_words[AFX_CMD_PAYLOAD_WORDS]; /* Little-endian, as both CPUs. */
+    };
 } afx_cmd_t;
+/* A command's first word: the AFX_CMD_* opcode in bits 0-3, its options in
+ * bits 4-7, and its reference: the handle's index + 1 in bits 8-15 and its
+ * generation in bits 16-31. AFX_CMD_DSP_SLOT stands for
+ * AFX_DSP_SCENE_REFERENCE, whose index + 1 is past any slot's. */
+#define AFX_CMD_OPCODE_MAX 15u
+#define AFX_CMD_FLAGS_MAX 15u
+#define AFX_CMD_DSP_SLOT 0xffu
+#define AFX_CMD_WORD(opcode, flags, reference)                                          \
+    ((uint32_t)(opcode) | ((uint32_t)(flags) << 4) |                                     \
+     ((reference) == AFX_DSP_SCENE_REFERENCE ? (AFX_CMD_DSP_SLOT << 8) | 0xffff0000u     \
+                                             : (((reference) & 0xffu) << 8) |              \
+                                                   ((reference) & 0xffff0000u)))
+#define AFX_CMD_WORD_OPCODE(word) ((word) & 15u)
+#define AFX_CMD_WORD_FLAGS(word) (((word) >> 4) & 15u)
+#define AFX_CMD_WORD_REFERENCE(word)                                                    \
+    ((((word) >> 8) & 0xffu) == AFX_CMD_DSP_SLOT ? AFX_DSP_SCENE_REFERENCE                \
+                                               : ((word) & 0xffff0000u) | (((word) >> 8) & 0xffu))
+/* A reference a command can carry: none (0), the DSP scene's, or a handle
+ * whose index + 1 fits the slot byte. */
+#define AFX_CMD_REFERENCE_OK(reference)                                                 \
+    ((reference) == AFX_DSP_SCENE_REFERENCE || ((reference) & 0xffffu) < AFX_CMD_DSP_SLOT)
 /* Slot indices the ARM7 reports news for; a power of two. */
 #define AFX_EVENT_CAPACITY 16u
 typedef struct {
@@ -178,6 +206,16 @@ typedef struct {
     uint16_t runtime_units; /* With AFX_FLAG_POOL, the instance's runtime block address / 32; else zero. */
     uint32_t bank_bytes; /* Bound bank payload length in bytes; zero for a bankless flow. */
 } afx_activation_t;
+/* ACTIVATE's payload: afx_activation_t's fields packed into bits, in the
+ * order afx_activation_pack writes them, from bit 0 of the payload's first
+ * little-endian word. image_base and the bank and runtime addresses go in
+ * 32-byte units, channel_map as its offset from AFX_CHANNEL_MAP_ARENA_ADDR,
+ * and start_tick as its low 16 bits, which the ARM7 widens around its own
+ * clock. setups_offset is implied: the song's image header for
+ * AFX_FLAG_SONG, else zero. The bits after them are zero. */
+#define AFX_ACTIVATION_BITS 190u
+#define AFX_ACTIVATION_SETUPS_OFFSET(flags)                                             \
+    (((flags) & AFX_FLAG_SONG) ? AFX_SONG_IMAGE_HEADER_BYTES : 0u)
 /* A song with a pool (AFX_FLAG_POOL) runs from a runtime block that the SH-4
  * allocates for the instance and zeroes before activation; then only the
  * ARM7 writes it. The activation's channel map lists the pool's voices; a
@@ -195,12 +233,13 @@ typedef struct {
 #define AFX_SONG_MAP_OFFSET(e) (96u + (e) * 128u)
 #define AFX_SONG_LANES_OFFSET 288u
 #define AFX_SONG_RUNTIME_BYTES(lanes) (AFX_SONG_LANES_OFFSET + ((lanes) ? 5u * 64u : 0u))
+/* The values one PATCH carries; the host sends a larger patch as two. */
+#define AFX_PATCH_VALUES 8u
 typedef struct {
     uint8_t local_channel; /* Local channel index within the instance. */
     uint8_t reserved[3]; /* Must be zero. */
-    uint32_t mask; /* AFX_PATCH_FIELD_MASK subset selecting register words. */
-    uint16_t values[AFX_FIELD_COUNT]; /* Selected 16-bit register values in ascending field order. */
-    uint32_t reserved_tail; /* Must be zero. */
+    uint32_t mask; /* AFX_PATCH_FIELD_MASK subset selecting register words, AFX_PATCH_VALUES at most. */
+    uint16_t values[AFX_PATCH_VALUES]; /* Selected 16-bit register values in ascending field order. */
 } afx_patch_payload_t;
 typedef struct {
     uint32_t states_address; /* Absolute AICA byte address of temporary restore records. */
@@ -208,29 +247,29 @@ typedef struct {
     uint32_t stream_position; /* Resume byte offset relative to the uploaded AFX image. */
     uint32_t remaining_wait; /* Authored ticks left before the next instruction, not song position. */
     uint32_t next_deadline; /* Hardware timer deadline at which restored execution resumes. */
-    uint32_t reserved[7]; /* Must be zero. */
+    uint32_t reserved[1]; /* Must be zero. */
 } afx_rebuild_payload_t;
 typedef afx_checkpoint_channel_t afx_restore_channel_t;
 typedef struct {
     uint32_t ring_address; /* Allocated, 2 KiB-aligned AICA ring base; zero without a ring. */
     uint32_t ring_bytes; /* 0, 16, 32, 64 or 128 KiB. */
-    uint32_t reserved[10]; /* Must be zero; DISABLE requires an entirely zero payload. */
+    uint32_t reserved[4]; /* Must be zero; DISABLE requires an entirely zero payload. */
 } afx_dsp_payload_t;
 typedef struct {
     uint32_t gain; /* Linear instance gain, 0=silent and 255=unity. */
-    uint32_t reserved[11]; /* Must be zero. */
+    uint32_t reserved[5]; /* Must be zero. */
 } afx_gain_payload_t;
 typedef struct {
     uint32_t period_q8_8; /* Hardware ticks per authored tick in Q8.8; 256=normal, 16..4096. */
-    uint32_t reserved[11]; /* Must be zero. */
+    uint32_t reserved[5]; /* Must be zero. */
 } afx_tempo_payload_t;
-/* One command changes up to 32 consecutive lane values. Mask bits select values
- * in the compact values array by lane-relative index. */
+/* One command changes up to AFX_LANE_SPAN consecutive lane values. Mask bits
+ * select values in the values array by lane-relative index. */
+#define AFX_LANE_SPAN 16u
 typedef struct {
     uint32_t first_lane; /* First authored lane addressed by mask and values. */
-    uint32_t mask; /* Bit n selects lane first_lane+n. */
-    uint8_t values[32]; /* One value per relative lane index, interpreted by the modifier. */
-    uint32_t reserved[2]; /* Must be zero. */
+    uint32_t mask; /* Bit n selects lane first_lane+n; bits from AFX_LANE_SPAN up are zero. */
+    uint8_t values[AFX_LANE_SPAN]; /* One value per relative lane index, interpreted by the modifier. */
 } afx_lane_payload_t;
 #define AFX_REBUILD_RUN 1u
 typedef struct {
@@ -250,6 +289,7 @@ typedef struct {
     volatile uint32_t dsp_result; /* Nonnegative result of that DSP scene command. */
     volatile uint32_t max_lateness; /* Largest observed playback lateness in hardware timer ticks. */
     volatile uint32_t stack_free[5]; /* Untouched stack bytes measured at boot: SVC, FIQ, IRQ, ABT, UND. */
+    uint32_t reserved_tail[4]; /* Zero; pads the block to 32-byte units. */
 } afx_status_t; /* ARM owns all fields, magic published last. */
 typedef struct {
     uint32_t pc; /* Absolute AICA byte address of the next instruction. */
@@ -276,6 +316,76 @@ typedef struct {
     uint8_t loops; /* LOOPs taken, modulo 256; published above the state. */
 } afx_runtime_slot_t;
 
+/* Bits in and out of a payload's little-endian words, from bit *at on. */
+static inline void afx_bits_put(uint32_t words[], uint32_t *at, uint32_t width, uint32_t value) {
+    uint32_t bit = *at & 31u, word = *at >> 5;
+    words[word] |= value << bit;
+    if (bit + width > 32u) words[word + 1u] |= value >> (32u - bit);
+    *at += width;
+}
+static inline uint32_t afx_bits_get(const uint32_t words[], uint32_t *at, uint32_t width) {
+    uint32_t bit = *at & 31u, word = *at >> 5;
+    uint32_t value = words[word] >> bit;
+    if (bit + width > 32u) value |= words[word + 1u] << (32u - bit);
+    *at += width;
+    return width < 32u ? value & ((1u << width) - 1u) : value;
+}
+/* ACTIVATE's fields and widths, in payload order. */
+#define AFX_ACTIVATION_FIELDS(X)                                                    \
+    X(image_units, 16) X(start_tick_low, 16) X(bank_base_units, 16)                \
+    X(runtime_units, 16) X(image_size, 21) X(stream_offset, 21) X(stream_size, 21) \
+    X(bank_bytes, 21) X(setup_count, 17) X(map_offset, 9) X(required_channels, 7)  \
+    X(flags, 9)
+/* Packs an activation into a payload; false where a field doesn't fit its
+ * bits, image_base or channel_map lies off its grid, or setups_offset isn't
+ * the one the flags imply. */
+static inline int afx_activation_pack(const afx_activation_t *a, uint32_t words[AFX_CMD_PAYLOAD_WORDS]) {
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < AFX_CMD_PAYLOAD_WORDS; ++i) words[i] = 0;
+    uint32_t map_offset = a->channel_map - AFX_CHANNEL_MAP_ARENA_ADDR;
+    uint32_t image_units = a->image_base >> 5, start_tick_low = a->start_tick & 0xffffu;
+    uint32_t bank_base_units = a->bank_base_units, runtime_units = a->runtime_units;
+    uint32_t image_size = a->image_size, stream_offset = a->stream_offset;
+    uint32_t stream_size = a->stream_size, bank_bytes = a->bank_bytes;
+    uint32_t setup_count = a->setup_count, required_channels = a->required_channels, flags = a->flags;
+    if ((a->image_base & 31u) || a->channel_map < AFX_CHANNEL_MAP_ARENA_ADDR ||
+        a->setups_offset != AFX_ACTIVATION_SETUPS_OFFSET(a->flags)) return 0;
+#define AFX_ACTIVATION_FIT(name, width) if ((name) >> (width)) return 0;
+    AFX_ACTIVATION_FIELDS(AFX_ACTIVATION_FIT)
+#undef AFX_ACTIVATION_FIT
+#define AFX_ACTIVATION_PUT(name, width) afx_bits_put(words, &at, (width), (name));
+    AFX_ACTIVATION_FIELDS(AFX_ACTIVATION_PUT)
+#undef AFX_ACTIVATION_PUT
+    return 1;
+}
+/* Replaces a packed activation's start tick, the high half of its first
+ * word, so the rest can be packed before the clock is read. */
+static inline void afx_activation_set_start_tick(uint32_t words[AFX_CMD_PAYLOAD_WORDS], uint32_t start_tick) {
+    words[0] = (words[0] & 0xffffu) | (start_tick << 16);
+}
+/* Unpacks an activation, with start_tick its low 16 bits; false where the
+ * bits after the fields aren't zero. */
+static inline int afx_activation_unpack(const uint32_t words[AFX_CMD_PAYLOAD_WORDS], afx_activation_t *a) {
+    uint32_t at = 0;
+#define AFX_ACTIVATION_GET(name, width) uint32_t name = afx_bits_get(words, &at, (width));
+    AFX_ACTIVATION_FIELDS(AFX_ACTIVATION_GET)
+#undef AFX_ACTIVATION_GET
+    a->image_base = image_units << 5;
+    a->image_size = image_size;
+    a->stream_offset = stream_offset;
+    a->stream_size = stream_size;
+    a->setups_offset = AFX_ACTIVATION_SETUPS_OFFSET(flags);
+    a->setup_count = setup_count;
+    a->channel_map = AFX_CHANNEL_MAP_ARENA_ADDR + map_offset;
+    a->required_channels = required_channels;
+    a->flags = flags;
+    a->start_tick = start_tick_low;
+    a->bank_base_units = (uint16_t)bank_base_units;
+    a->runtime_units = (uint16_t)runtime_units;
+    a->bank_bytes = bank_bytes;
+    return at == AFX_ACTIVATION_BITS && !(words[AFX_ACTIVATION_BITS >> 5] >> (AFX_ACTIVATION_BITS & 31u));
+}
+
 #if defined(__cplusplus)
 #define AFX_ASSERT static_assert
 #else
@@ -286,16 +396,22 @@ AFX_ASSERT(sizeof(afx_cmd_t) == AFX_CMD_BYTES, "IPC command");
 AFX_ASSERT(sizeof(afx_observed_t) == AFX_OBSERVED_BYTES, "observed record");
 AFX_ASSERT(sizeof(afx_activation_t) == 48 && sizeof(afx_runtime_slot_t) == 64, "context");
 AFX_ASSERT(sizeof(afx_song_control_t) == 32, "song control");
-AFX_ASSERT(sizeof(afx_patch_payload_t) == 48 && offsetof(afx_patch_payload_t, values) == 8, "IPC fields");
-AFX_ASSERT(sizeof(afx_rebuild_payload_t) == 48 && sizeof(afx_gain_payload_t) == 48 &&
-           sizeof(afx_tempo_payload_t) == 48 && sizeof(afx_dsp_payload_t) == 48 &&
-           sizeof(afx_lane_payload_t) == 48, "IPC transport");
+AFX_ASSERT(sizeof(afx_patch_payload_t) == AFX_CMD_PAYLOAD_BYTES && offsetof(afx_patch_payload_t, values) == 8,
+           "IPC fields");
+AFX_ASSERT(sizeof(afx_rebuild_payload_t) == AFX_CMD_PAYLOAD_BYTES &&
+           sizeof(afx_gain_payload_t) == AFX_CMD_PAYLOAD_BYTES &&
+           sizeof(afx_tempo_payload_t) == AFX_CMD_PAYLOAD_BYTES &&
+           sizeof(afx_dsp_payload_t) == AFX_CMD_PAYLOAD_BYTES &&
+           sizeof(afx_lane_payload_t) == AFX_CMD_PAYLOAD_BYTES, "IPC transport");
+AFX_ASSERT(AFX_ACTIVATION_BITS <= AFX_CMD_PAYLOAD_BYTES * 8u, "packed activation");
+AFX_ASSERT(AFX_MAX_FLOW_SLOTS < AFX_CMD_DSP_SLOT && AFX_CMD_LANE_SET <= AFX_CMD_OPCODE_MAX &&
+           AFX_CMD_DSP_DISABLE <= AFX_CMD_OPCODE_MAX, "command word");
 AFX_ASSERT(sizeof(afx_restore_channel_t) == 40, "prepared channel state");
 AFX_ASSERT(AFX_ASSET_MAX == AFX_TARGET_MAX_BANK_BYTES, "public target bank limit");
 AFX_ASSERT(offsetof(afx_cmd_queue_t, commands) == AFX_QUEUE_HEADER_BYTES, "IPC payload alignment");
 AFX_ASSERT((AFX_CMD_QUEUE_CAPACITY & (AFX_CMD_QUEUE_CAPACITY - 1u)) == 0 &&
            AFX_CMD_QUEUE_CAPACITY > 0, "IPC ring capacity must be a power of two");
-AFX_ASSERT(sizeof(afx_cmd_queue_t) == 2112, "32-entry IPC queue");
+AFX_ASSERT(sizeof(afx_cmd_queue_t) == 2112, "64-entry IPC queue");
 AFX_ASSERT(offsetof(afx_cmd_queue_t, event_tail) < 32 && offsetof(afx_cmd_queue_t, tail) == 32 &&
            offsetof(afx_cmd_queue_t, events) + AFX_EVENT_CAPACITY == 64, "one 32-byte region per writer");
 AFX_ASSERT((AFX_EVENT_CAPACITY & (AFX_EVENT_CAPACITY - 1u)) == 0 && AFX_MAX_FLOW_SLOTS <= 256,
@@ -304,6 +420,8 @@ AFX_ASSERT((AFX_CONTROL_BASE & 31u) == 0, "asset ceiling alignment");
 AFX_ASSERT(sizeof(afx_status_t) == AFX_STATUS_BYTES, "status layout size");
 AFX_ASSERT(AFX_STATUS_ADDR + sizeof(afx_status_t) == AFX_OBSERVED_ADDR, "status/observed adjacency");
 AFX_ASSERT((AFX_QUEUE_ADDR & 31u) == 0, "queue alignment");
+AFX_ASSERT((AFX_OBSERVED_ADDR & 31u) == 0 && (AFX_CHANNEL_MAP_ARENA_ADDR & 31u) == 0 &&
+           (AFX_PRIVATE_BASE & 31u) == 0, "control records on 32 bytes");
 AFX_ASSERT((AFX_STACK_BASE & (AFX_MAIN_STACK_BYTES - 1)) == 0, "main stack alignment");
 AFX_ASSERT(AFX_QUEUE_ADDR + sizeof(afx_cmd_queue_t) == AFX_AICA_RAM_SIZE, "queue at RAM top");
 AFX_ASSERT(AFX_OBSERVED_ADDR + 64 * sizeof(afx_observed_t) == AFX_CHANNEL_MAP_ARENA_ADDR, "observed overlap");
