@@ -100,11 +100,27 @@ static uint32_t ring_offset(const afx_stream_t *s) {
     return r;
 }
 
-/* Reads the clock. Bytes of each ring surely played (low) and possibly played (high). */
-static void play_bounds(afx_stream_t *s, uint64_t *low, uint64_t *high) {
+/* The firmware's timer tick, read over G2 at most once in a call: the
+ * library's calls are short against a tick, and an older tick only makes
+ * the room to write smaller and an underrun seen a call later. */
+typedef struct {
+    bool read;
+    uint32_t ticks;
+} stream_clock_t;
+
+static uint32_t clock_ticks(stream_clock_t *clock) {
+    if (!clock->read) {
+        clock->ticks = afx_status_timer_ticks();
+        clock->read = true;
+    }
+    return clock->ticks;
+}
+
+/* Bytes of each ring surely played (low) and possibly played (high). */
+static void play_bounds(afx_stream_t *s, stream_clock_t *clock, uint64_t *low, uint64_t *high) {
     *low = *high = 0;
     if (!s->instance) return;
-    int32_t delta = (int32_t)(afx_status_timer_ticks() - s->tick_seen);
+    int32_t delta = (int32_t)(clock_ticks(clock) - s->tick_seen);
     if (delta >= 0) {
         s->reached = true;
         s->ticks += (uint32_t)delta;
@@ -168,10 +184,10 @@ static void batch_finish(afx_stream_t *s) {
 }
 
 /* Starts moving the staged whole blocks the ring has room for. */
-static void batch_start(afx_stream_t *s) {
+static void batch_start(afx_stream_t *s, stream_clock_t *clock) {
     uint64_t low, high;
     if (s->batch_bytes) return;
-    play_bounds(s, &low, &high);
+    play_bounds(s, clock, &low, &high);
     if (high > s->committed) {
         /* Playing may have passed the written data: resume ahead of it. */
         uint64_t lead = ((uint64_t)STREAM_LEAD_TICKS * STREAM_TICK_SAMPLES * s->pitch_mul) >> s->pitch_shift;
@@ -201,9 +217,9 @@ static void batch_start(afx_stream_t *s) {
     if (transfer_start(s)) s->batch_bytes = 0;
 }
 
-static void service(afx_stream_t *s) {
+static void service(afx_stream_t *s, stream_clock_t *clock) {
     batch_finish(s);
-    batch_start(s);
+    batch_start(s, clock);
     batch_finish(s); /* A PC's transfer is done at once. */
 }
 
@@ -211,8 +227,9 @@ static void service(afx_stream_t *s) {
  * the upload's next transfer, which waits while a stream's batch runs. A
  * stream in a call of its own moves its data on there. */
 static void stream_dma_kick(void) {
+    stream_clock_t clock = {0};
     for (uint32_t i = 0; i < AFX_STREAM_MAX_OPEN; ++i)
-        if (g_streams[i].open && !g_streams[i].in_call) batch_start(&g_streams[i]);
+        if (g_streams[i].open && !g_streams[i].in_call) batch_start(&g_streams[i], &clock);
 }
 
 static void batch_wait(afx_stream_t *s) {
@@ -393,9 +410,9 @@ int afx_stream_close(afx_stream_t *stream) {
     return AFX_OK;
 }
 
-static uint32_t space_bytes(afx_stream_t *s) {
+static uint32_t space_bytes(afx_stream_t *s, stream_clock_t *clock) {
     uint64_t low, high;
-    play_bounds(s, &low, &high);
+    play_bounds(s, clock, &low, &high);
     uint64_t unplayed = s->committed + s->staged - (low < s->committed ? low : s->committed);
     uint32_t room = unplayed < s->ring_bytes ? s->ring_bytes - (uint32_t)unplayed : 0;
     uint32_t stage = s->ring_bytes - s->staged;
@@ -404,7 +421,8 @@ static uint32_t space_bytes(afx_stream_t *s) {
 
 uint32_t afx_stream_space(afx_stream_t *stream) {
     if (!valid(stream)) return 0;
-    return (uint32_t)bytes_to_frames(stream, space_bytes(stream));
+    stream_clock_t clock = {0};
+    return (uint32_t)bytes_to_frames(stream, space_bytes(stream, &clock));
 }
 
 int afx_stream_write(afx_stream_t *stream, const void *const channel_data[], uint32_t frames) {
@@ -414,14 +432,15 @@ int afx_stream_write(afx_stream_t *stream, const void *const channel_data[], uin
         if (!channel_data[c]) return -AFX_BAD_BOUNDS;
     stream->in_call = true;
     batch_finish(stream);
-    uint32_t space = (uint32_t)bytes_to_frames(stream, space_bytes(stream));
+    stream_clock_t clock = {0};
+    uint32_t space = (uint32_t)bytes_to_frames(stream, space_bytes(stream, &clock));
     if (frames > space) frames = space;
     if (stream->format == AFX_STREAM_ADPCM) frames &= ~1u;
     uint32_t bytes = frames_to_bytes(stream, frames);
     for (uint32_t c = 0; c < stream->channels; ++c)
         memcpy(stream->stage[c] + stream->staged, channel_data[c], bytes);
     stream->staged += bytes;
-    service(stream);
+    service(stream, &clock);
     stream->in_call = false;
     return (int)frames;
 }
@@ -429,7 +448,8 @@ int afx_stream_write(afx_stream_t *stream, const void *const channel_data[], uin
 int afx_stream_poll(afx_stream_t *stream) {
     if (!valid(stream)) return -AFX_INVALID_HANDLE;
     stream->in_call = true;
-    service(stream);
+    stream_clock_t clock = {0};
+    service(stream, &clock);
     int pending = stream->staged != 0;
     stream->in_call = false;
     return pending;
@@ -443,7 +463,8 @@ int afx_stream_flush(afx_stream_t *stream) {
     for (uint32_t c = 0; c < stream->channels && pad; ++c)
         memset(stream->stage[c] + stream->staged, 0, pad);
     stream->staged += pad;
-    service(stream);
+    stream_clock_t clock = {0};
+    service(stream, &clock);
     stream->in_call = false;
     return AFX_OK;
 }
@@ -451,7 +472,8 @@ int afx_stream_flush(afx_stream_t *stream) {
 uint64_t afx_stream_played(afx_stream_t *stream) {
     uint64_t low, high;
     if (!valid(stream)) return 0;
-    play_bounds(stream, &low, &high);
+    stream_clock_t clock = {0};
+    play_bounds(stream, &clock, &low, &high);
     if (!stream->reached) return 0;
     return (stream->ticks * STREAM_TICK_SAMPLES * stream->pitch_mul) >> stream->pitch_shift;
 }
@@ -459,7 +481,8 @@ uint64_t afx_stream_played(afx_stream_t *stream) {
 uint32_t afx_stream_queued(afx_stream_t *stream) {
     uint64_t low, high;
     if (!valid(stream)) return 0;
-    play_bounds(stream, &low, &high);
+    stream_clock_t clock = {0};
+    play_bounds(stream, &clock, &low, &high);
     uint64_t written = stream->committed + stream->staged;
     return high < written ? (uint32_t)bytes_to_frames(stream, written - high) : 0;
 }
