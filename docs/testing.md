@@ -69,7 +69,16 @@ bank and the DSP ring, a level scene and its song slot are loaded, played and
 released eight times with three songs each. The level's flow binds the core
 bank and sounds from the level's own bank, each song sounds from the slot, a
 slot whose song plays keeps it, and every release gives the arena's largest
-free block back. The classical
+free block back.
+Two benchmarks time the SH-4's side of the commands. `make -C driver
+api-bench` builds `driver/build/bench_api.elf`, which prints the mean and
+worst time of `afx_instance_activate()`, `_patch()`, `_gain()` and `_stop()`
+with the firmware running; it builds unchanged against any ABI with this
+API, so two trees compare call for call. `make -C driver commands-bench`
+builds `driver/build/bench_commands.elf`, which times a command's raw writes
+to a scratch ring: 64 and 32 bytes, under KOS's G2 lock, a copy of SA2's
+Shinobi lock or none, and the 32 bytes again with the ARM7 held in reset.
+The classical
 player's `make frame-test` exercises its real loader and exits after all three
 pieces; its [README](../examples/music_player/README.md#hardware-frame-test)
 also explains how to restore an interactive build afterwards.

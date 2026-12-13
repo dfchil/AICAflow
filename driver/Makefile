@@ -111,12 +111,26 @@ adx-check:
 	mkdir -p build
 	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/check_adx.c sh4/libaicaflow_host.a -lm -o build/check_adx.elf
 
+# The SH-4's time to hand the firmware a command (tests/bench_commands.c):
+# single writes or store-queue bursts, of 64 or 32 bytes.
+commands-bench:
+	$(MAKE) -C sh4
+	mkdir -p build
+	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/bench_commands.c sh4/libaicaflow_host.a -o build/bench_commands.elf
+
+# The public calls a game makes per sound, timed on the console (tests/bench_api.c).
+api-bench:
+	$(MAKE) -C sh4
+	mkdir -p build
+	python3 tests/make_fixtures.py build
+	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/bench_api.c sh4/libaicaflow_host.a -o build/bench_api.elf
+
 upload-bench:
 	$(MAKE) -C arm7
 	$(MAKE) -C sh4
 	mkdir -p build
 	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/bench_upload.c sh4/libaicaflow_host.a -o build/bench_upload.elf
 
-.PHONY: smoke check layout timer-check song-check commands-check banks-check scenes-check stream-check adx-check upload-bench
+.PHONY: smoke check layout timer-check song-check commands-check banks-check scenes-check stream-check adx-check upload-bench commands-bench api-bench
 
 build/test_protocol build/test_bank build/test_bank_trusted build/test_dsp build/afx_validate: $(wildcard format/include/aicaflow/*.h) include/aicaflow/firmware.h
