@@ -196,6 +196,31 @@ the commit history.
 
 ### Changed
 
+- `afx_instance_rebuild()`, `afx_instance_seek()`, `afx_instance_seek_checkpoint()`
+  and `afx_song_seek()` are in a source of their own, `driver/sh4/src/seek.c`,
+  2 KB of SH-4 code. The library's archive holds it as before. A program
+  that lists the library's sources itself adds it if it calls one of them,
+  and saves the 2 KB if it calls none.
+- A command is as long as what it has to say, firmware ABI 16. The SH-4's
+  time for a command is the G2 FIFO's draining, about half a microsecond a
+  word, so it writes only the words the command has, where it wrote eight.
+  STOP, PAUSE and RECYCLE are two words. `afx_instance_gain()` and
+  `afx_instance_tempo()` send their value in place of a sequence, two words.
+  `afx_instance_patch()` of one field is two words as well, and of more
+  fields three and one for each two values: the channel and the mask share a
+  word, and a PATCH carries ten values instead of eight. The firmware no
+  longer requires the unused words zero. Timed on a console with
+  `make -C driver commands-bench`, a command's writes with 10 µs of other
+  work between two commands: eight words 5.65 µs, three 3.0, two 1.5. With
+  `make -C driver api-bench` against ABI 15: `afx_instance_patch()` of one
+  field 12.0 → 8.1 µs, `_gain()` 11.3 → 6.8, `_stop()` 12.6 → 8.8.
+- `afx_instance_activate()` no longer walks all 64 channels to pick the
+  instance's channels and to build its channel map, and it writes the map
+  only when the map's place in AICA RAM doesn't hold the same entries
+  already, under the command's own G2 lock; a sound that takes the channels
+  of one before it gets that one's place. On a console with
+  `make -C driver api-bench`: 30.2 → 22.5 µs, and 23.5 with ABI 16's
+  commands beside it.
 - Commands are 32 bytes instead of 64, firmware ABI 15. The SH-4 writes a
   command as eight words, which is what the G2 FIFO holds, so each public
   call that queues one costs about 4 µs less. Timed on a console with

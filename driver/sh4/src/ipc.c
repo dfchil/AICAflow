@@ -164,10 +164,12 @@ int queue_command_locked(uint32_t opcode, uint32_t reference, uint32_t sequence,
                        (head & (AFX_CMD_QUEUE_CAPACITY - 1u)) * sizeof(command);
     const uint32_t *words = (const uint32_t *)&command;
     /* The AICA sees the command only after the G2 FIFO has drained: the
-     * payload, then the head, as KOS's sound command queue does. A command is
-     * the eight words the FIFO holds. */
+     * command's words, then the head, as KOS's sound command queue does. Only
+     * the words the command has are written, eight at most, which is what
+     * the FIFO holds: the time goes to the FIFO's draining, half a
+     * microsecond a word. */
     g2_fifo_wait();
-    for (uint32_t i = 0; i < sizeof(command) / 4; ++i) g2_write_32_raw(address + i * 4, words[i]);
+    for (uint32_t i = 0; i < AFX_CMD_WORDS(payload_size); ++i) g2_write_32_raw(address + i * 4, words[i]);
     g2_fifo_wait();
     g2_write_32_raw(g_spu_base + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, head), head + 1u);
     g_queue_head = head + 1u;

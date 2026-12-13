@@ -381,8 +381,13 @@ static void test_channel_maps(afx_asset_t flow) {
         /* Release frees the reservation without a G2 write to the old map. */
         release_instance_preserving_generation(AFX_HANDLE_INDEX(first));
         assert(!memcmp(snapshot, ram + AFX_CHANNEL_MAP_ARENA_ADDR, sizeof(snapshot)));
+        /* The same channels in the same place again: the arena holds that
+         * map, so none is written. */
+        unsigned written = map_word_writes;
         assert(afx_instance_activate(flow, &first) == AFX_OK);
         assert(g_instances[AFX_HANDLE_INDEX(first)].map_addr == base);
+        assert(map_word_writes == written);
+        assert(!memcmp(snapshot, ram + AFX_CHANNEL_MAP_ARENA_ADDR, sizeof(snapshot)));
         release_instance_preserving_generation(AFX_HANDLE_INDEX(first));
         if (count <= 32) release_instance_preserving_generation(AFX_HANDLE_INDEX(second));
         for (unsigned arena = 0; arena < AFX_CHANNEL_MAP_ARENAS; ++arena) assert(!g_map_used[arena]);
@@ -391,6 +396,34 @@ static void test_channel_maps(afx_asset_t flow) {
         afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), queue_head());
     }
     asset->required_channels = 1;
+    /* A free place that holds the map goes before the first free one. Two
+     * instances leave channels 0 and 1 in the first two places; with channel
+     * 0 taken, a new instance gets channel 1 and its old place, unwritten. */
+    {
+        afx_instance_t instance, other;
+        assert(afx_instance_activate(flow, &instance) == AFX_OK);
+        assert(afx_instance_activate(flow, &other) == AFX_OK);
+        release_instance_preserving_generation(AFX_HANDLE_INDEX(instance));
+        release_instance_preserving_generation(AFX_HANDLE_INDEX(other));
+        unsigned written = map_word_writes;
+        g_available_channels &= ~UINT64_C(1);
+        assert(afx_instance_activate(flow, &instance) == AFX_OK);
+        afx_instance_slot_t *slot = &g_instances[AFX_HANDLE_INDEX(instance)];
+        assert(slot->channel_mask == 2 && slot->map_addr == AFX_CHANNEL_MAP_ARENA_ADDR + 4u);
+        assert(ram[slot->map_addr] == 1 && map_word_writes == written);
+        release_instance_preserving_generation(AFX_HANDLE_INDEX(instance));
+        g_available_channels |= UINT64_C(1);
+        /* Other channels there: the map is written, one word, under the
+         * command's own lock. */
+        g_available_channels &= ~UINT64_C(3);
+        assert(afx_instance_activate(flow, &instance) == AFX_OK);
+        slot = &g_instances[AFX_HANDLE_INDEX(instance)];
+        assert(slot->channel_mask == 4 && slot->map_addr == AFX_CHANNEL_MAP_ARENA_ADDR);
+        assert(afx_read32(ram + slot->map_addr) == 0xffffff02u && map_word_writes == written + 1u);
+        release_instance_preserving_generation(AFX_HANDLE_INDEX(instance));
+        g_available_channels |= UINT64_C(3);
+        afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), queue_head());
+    }
     afx_instance_t instances[64];
     for (unsigned i = 0; i < 64; ++i) {
         assert(afx_instance_activate(flow, &instances[i]) == AFX_OK);
@@ -635,6 +668,75 @@ static void test_enqueue_tail_cache(afx_asset_t flow) {
     assert(sent == AFX_CMD_QUEUE_CAPACITY - 1u && tail_reads - before <= 2u);
     afx_write32(tail, queue_head());
     release_instance_preserving_generation(index);
+    assert(g_available_channels == UINT64_MAX);
+}
+
+static uint32_t ring_word(uint32_t command, uint32_t word) {
+    return afx_read32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands) +
+                      (command & (AFX_CMD_QUEUE_CAPACITY - 1u)) * AFX_CMD_BYTES + word * 4u);
+}
+static void test_command_words(afx_asset_t flow) {
+    /* A command is written as far as it has words: what an earlier command
+     * left after them stays in the ring. */
+    const uint32_t left = 0xa5a5a5a5u;
+    afx_asset_slot_t *asset = &g_assets[AFX_HANDLE_INDEX(flow)];
+    uint32_t flags = asset->flags;
+    asset->flags |= AFX_FLAG_LANES;
+    afx_instance_t instance;
+    assert(afx_instance_activate(flow, &instance) == AFX_OK);
+    uint32_t index = AFX_HANDLE_INDEX(instance);
+    observed(index, instance, AFX_RUNNING, g_instances[index].status.sequence, AFX_OK);
+    irq_run_worker();
+    assert(!g_instances[index].pending);
+    afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), queue_head());
+    memset(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, commands), 0xa5,
+           AFX_CMD_QUEUE_CAPACITY * AFX_CMD_BYTES);
+    /* A gain and a tempo: the value where other commands have a sequence. */
+    uint32_t at = queue_head();
+    assert(afx_instance_gain(instance, 200) == AFX_OK && queue_head() == at + 1u);
+    assert(ring_word(at, 0) == AFX_CMD_WORD(AFX_CMD_INSTANCE_GAIN, 0, instance));
+    assert(ring_word(at, 1) == 200 && ring_word(at, 2) == left);
+    at = queue_head();
+    assert(afx_instance_tempo(instance, 512) == AFX_OK);
+    assert(ring_word(at, 0) == AFX_CMD_WORD(AFX_CMD_INSTANCE_TEMPO, 0, instance));
+    assert(ring_word(at, 1) == 128 && ring_word(at, 2) == left);
+    /* A PATCH of one field: two words. */
+    const uint16_t values[16] = {0x1234, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    at = queue_head();
+    assert(afx_instance_patch(instance, 0, 1u << AFX_FIELD_PITCH, values) == AFX_OK);
+    assert(queue_head() == at + 1u);
+    assert(ring_word(at, 0) == AFX_CMD_WORD(AFX_CMD_PATCH, AFX_PATCH_SINGLE, instance));
+    assert(ring_word(at, 1) == AFX_PATCH_SINGLE_WORD(0, AFX_FIELD_PITCH, 0x1234) && ring_word(at, 2) == left);
+    /* Of three: the target and two words of values. */
+    uint32_t three = (1u << AFX_FIELD_PITCH) | (1u << AFX_FIELD_DIRECT) | (1u << AFX_FIELD_MIX);
+    at = queue_head();
+    assert(afx_instance_patch(instance, 0, three, values) == AFX_OK && queue_head() == at + 1u);
+    assert(ring_word(at, 0) == AFX_CMD_WORD(AFX_CMD_PATCH, 0, instance) && ring_word(at, 1));
+    assert(ring_word(at, 2) == AFX_PATCH_TARGET(0, three));
+    assert(ring_word(at, 3) == (0x1234u | 2u << 16) && ring_word(at, 4) == 3 && ring_word(at, 5) == left);
+    /* Of every field a PATCH may change, 16: ten values, then six. */
+    at = queue_head();
+    assert(afx_instance_patch(instance, 0, AFX_PATCH_FIELD_MASK, values) == AFX_OK && queue_head() == at + 2u);
+    uint32_t first = AFX_PATCH_TARGET_MASK(ring_word(at, 2)), second = AFX_PATCH_TARGET_MASK(ring_word(at + 1u, 2));
+    assert(afx_field_value_bytes(first) == 20 && (first | second) == AFX_PATCH_FIELD_MASK && !(first & second));
+    assert(first < second && ring_word(at, 7) == (9u | 10u << 16));
+    assert(ring_word(at + 1u, 3) == (11u | 12u << 16) && ring_word(at + 1u, 5) == (15u | 16u << 16));
+    assert(ring_word(at + 1u, 6) == left);
+    /* Lanes: the values as far as the mask's last lane, here the sixth. */
+    uint8_t lanes[32];
+    for (unsigned i = 0; i < 32; ++i) lanes[i] = (uint8_t)(i + 1u);
+    at = queue_head();
+    assert(afx_instance_lanes_set(instance, AFX_LANE_GAIN, 0, 0x21u, lanes) == AFX_OK && queue_head() == at + 1u);
+    assert(ring_word(at, 2) == 0 && ring_word(at, 3) == 0x21u && ring_word(at, 4) == 0x04030201u);
+    assert(ring_word(at, 5) == 0x0605u && ring_word(at, 6) == left);
+    /* A STOP: its word and its sequence. */
+    at = queue_head();
+    assert(afx_instance_stop(instance) == AFX_OK && queue_head() == at + 1u);
+    assert(ring_word(at, 0) == AFX_CMD_WORD(AFX_CMD_STOP, 0, instance));
+    assert(ring_word(at, 1) == g_instances[index].status.sequence && ring_word(at, 2) == left);
+    afx_write32(ram + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail), queue_head());
+    release_instance_preserving_generation(index);
+    asset->flags = flags;
     assert(g_available_channels == UINT64_MAX);
 }
 
@@ -1628,6 +1730,7 @@ int main(int argc, char **argv) {
     test_stop_held_back(flow);
     test_replace(flow);
     test_enqueue_tail_cache(flow);
+    test_command_words(flow);
     test_release_when_idle(bank_data, flow_data);
     memset(seek_data, 0, sizeof(seek_data));
     afx_write32(seek_data, AFX_SEEK_MAGIC); afx_write32(seek_data + 4, AFX_SEEK_VERSION);

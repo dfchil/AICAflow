@@ -77,7 +77,7 @@ static _Alignas(4) uint8_t image_bytes[64]; /* A flow image at STREAM_BASE, for 
 static uint8_t setup_bytes[AFX_SETUP_BYTES];
 static afx_observed_t observed_records[AFX_MAX_FLOW_SLOTS];
 #define OBSERVED observed_records
-static uint32_t last_state, last_sequence, last_position, last_deadline;
+static uint32_t last_state, last_sequence, last_position, last_deadline, last_detail;
 static uint32_t loop_position, loop_deadline, loop_publishes;
 static int physical_channel(const volatile afx_runtime_slot_t *context,
                             uint32_t local, uint32_t *out) {
@@ -93,8 +93,8 @@ static int physical_channel(const volatile afx_runtime_slot_t *context,
 }
 static void publish(uint32_t index, uint32_t reference, uint32_t state, uint32_t sequence,
                     uint32_t result, uint32_t position, uint32_t deadline, uint32_t detail) {
-    (void)index; (void)reference; (void)detail;
-    last_result = result; last_state = state; last_sequence = sequence;
+    (void)index; (void)reference;
+    last_result = result; last_state = state; last_sequence = sequence; last_detail = detail;
     last_position = position; last_deadline = deadline;
     if ((state >> AFX_STATE_LOOPS_SHIFT) && !loop_publishes++) {
         loop_position = position; loop_deadline = deadline;
@@ -111,7 +111,7 @@ names = ("range", "asset_range", "clear_words", "dsp_returns", "dsp_disable", "d
          "stream_position", "state_word", "install_voice", "write_restore", "pool_take", "pool_give",
          "song_map", "song_unmap", "song_start", "tick_due", "schedule_wait", "record_lateness",
          "complete", "song_next", "set_instance_gain", "set_lanes", "rebuild",
-         "lifecycle", "write_note", "write_patch", "patch", "execute", "service", "bank_table_valid")
+         "lifecycle", "write_note", "write_patch", "patch_fields", "patch", "execute", "service", "bank_table_valid")
 body = "\n".join(function(name) for name in names)
 # Keep production validation/installation intact; only translate staging pointers.
 assert body.count("AICA_RAM(request.states_address +") == 2
@@ -165,7 +165,7 @@ int main(void) {
         {.ring_address = 0x800}, {.ring_bytes = AFX_DSP_MIN_BYTES},
         {.ring_address = 0x800, .ring_bytes = 12345},
         {.ring_address = 0x1fc800, .ring_bytes = AFX_DSP_MIN_BYTES},
-        {.reserved = {1}}, {.ring_address = 0x800, .ring_bytes = UINT32_MAX}
+        {.ring_address = 0x800, .ring_bytes = UINT32_MAX}
     };
     for (unsigned i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
         uint32_t writes = dsp_writes;
@@ -257,8 +257,7 @@ int main(void) {
     ctx->flags |= AFX_FLAG_LANES;
     ctx->lane_count = 1;
     /* Gain updates must preserve the adjacent flags and lane count. */
-    afx_gain_payload_t gain = {.gain = 128};
-    set_instance_gain(1, (const uint8_t *)&gain);
+    set_instance_gain(1, 128);
     assert(ctx->gain == 128 && ctx->flags == AFX_FLAG_LANES && ctx->lane_count == 1);
     afx_lane_payload_t lane = {.mask = 1, .values = {1}};
     set_lanes(1, AFX_LANE_MUTE, (const uint8_t *)&lane);
@@ -440,12 +439,17 @@ int main(void) {
     afx_write16(setup_bytes + 2 * AFX_FIELD_PITCH, 0x100);
     voice_flags[0] = 0; voice_held[0] = 0; voice_lane_pan[0] = 0; voice_lane_pitch[0] = 0;
     voice_lane_gain[0] = voice_lane_dsp_send[0] = 255;
-    afx_patch_payload_t set = {.local_channel = 0,
-        .mask = (1u << AFX_FIELD_ENV_AD) | (1u << AFX_FIELD_DIRECT)};
-    set.values[AFX_FIELD_ENV_AD < AFX_FIELD_DIRECT ? 0 : 1] = 0x0005;
-    set.values[AFX_FIELD_ENV_AD < AFX_FIELD_DIRECT ? 1 : 0] = 0x0f00;
-    patch(4, 7, (const uint8_t *)&set);
-    assert(voice_held[0] == set.mask && registers[0][AFX_FIELD_ENV_AD] == 0x0005);
+    /* A PATCH as the ring holds it: the words after its own are what an
+     * earlier command left, and are not read. */
+    const uint32_t set_mask = (1u << AFX_FIELD_ENV_AD) | (1u << AFX_FIELD_DIRECT);
+    afx_cmd_t set = {.word = AFX_CMD_WORD(AFX_CMD_PATCH, 0, 4), .sequence = 7};
+    memset(set.payload, 0xa5, sizeof(set.payload));
+    afx_patch_payload_t set_fields = {.target = AFX_PATCH_TARGET(0, set_mask)};
+    set_fields.values[AFX_FIELD_ENV_AD < AFX_FIELD_DIRECT ? 0 : 1] = 0x0005;
+    set_fields.values[AFX_FIELD_ENV_AD < AFX_FIELD_DIRECT ? 1 : 0] = 0x0f00;
+    memcpy(set.payload, &set_fields, AFX_PATCH_BYTES(2));
+    patch(4, 0, &set);
+    assert(voice_held[0] == set_mask && registers[0][AFX_FIELD_ENV_AD] == 0x0005);
     afx_event_t note = {.opcode = AFX_OP_NOTE, .channel = 0, .setup = 0};
     assert(write_note(fresh, &note) == AFX_OK);
     assert(registers[0][AFX_FIELD_ENV_AD] == 0x0005 && registers[0][AFX_FIELD_DIRECT] == 0x0f00);
@@ -462,22 +466,52 @@ int main(void) {
     assert(write_note(fresh, &note) == AFX_OK && keyoff_writes == keyoffs);
     assert(registers[0][AFX_FIELD_ENV_AD] == 0x001f && registers[0][AFX_FIELD_DIRECT] == 0);
     /* A sounding channel is patched as before, and nothing is held. */
-    patch(4, 8, (const uint8_t *)&set);
+    set.sequence = 8;
+    patch(4, 0, &set);
     assert(!voice_held[0] && registers[0][AFX_FIELD_DIRECT] == 0x0f00);
+    /* One field in the command's second word. A field or a channel the
+     * instance doesn't have is refused under the sequence its record has. */
+    afx_cmd_t single = {.word = AFX_CMD_WORD(AFX_CMD_PATCH, AFX_PATCH_SINGLE, 4),
+                        .value = AFX_PATCH_SINGLE_WORD(0, AFX_FIELD_DIRECT, 0x0a00)};
+    memset(single.payload, 0xa5, sizeof(single.payload));
+    observed_records[reference_index(4)].sequence = 77;
+    last_result = AFX_OK;
+    patch(4, AFX_PATCH_SINGLE, &single);
+    assert(registers[0][AFX_FIELD_DIRECT] == 0x0a00 && !voice_held[0] && last_result == AFX_OK);
+    single.value = AFX_PATCH_SINGLE_WORD(0, AFX_FIELD_CONTROL, 0x1234);
+    patch(4, AFX_PATCH_SINGLE, &single);
+    assert(last_result == AFX_BAD_COMMAND && last_sequence == 77);
+    last_result = AFX_OK;
+    single.value = AFX_PATCH_SINGLE_WORD(0, 40, 0x1234);
+    patch(4, AFX_PATCH_SINGLE, &single);
+    assert(last_result == AFX_BAD_COMMAND);
+    last_result = AFX_OK;
+    single.value = AFX_PATCH_SINGLE_WORD(200, AFX_FIELD_DIRECT, 0x1234);
+    patch(4, AFX_PATCH_SINGLE, &single);
+    assert(last_result == AFX_BAD_COMMAND && last_detail == 200 && registers[0][AFX_FIELD_DIRECT] == 0x0a00);
+    single.value = AFX_PATCH_SINGLE_WORD(0, AFX_FIELD_DIRECT, 0x0f00);
+    patch(4, AFX_PATCH_SINGLE, &single);
+    assert(registers[0][AFX_FIELD_DIRECT] == 0x0f00);
+    /* More values than a PATCH carries are refused, under its sequence. */
+    afx_cmd_t wide = {.word = AFX_CMD_WORD(AFX_CMD_PATCH, 0, 4), .sequence = 78};
+    wide.payload_words[0] = AFX_PATCH_TARGET(0, AFX_PATCH_FIELD_MASK);
+    last_result = AFX_OK;
+    patch(4, 0, &wide);
+    assert(last_result == AFX_BAD_COMMAND && last_sequence == 78);
     /* Stopping or pausing forgets what was held, and a flow's own PATCH
      * before its NOTE (no program asked) holds nothing. */
     keyoff(fresh);
-    patch(4, 9, (const uint8_t *)&set);
-    assert(voice_held[0] == set.mask);
+    set.sequence = 9;
+    patch(4, 0, &set);
+    assert(voice_held[0] == set_mask);
     keyoff(fresh);
     assert(!voice_held[0]);
-    afx_event_t authored = {.opcode = AFX_OP_PATCH, .channel = 0, .mask = set.mask,
-                            .values = (const uint8_t *)set.values};
+    afx_event_t authored = {.opcode = AFX_OP_PATCH, .channel = 0, .mask = set_mask,
+                            .values = (const uint8_t *)set_fields.values};
     assert(write_patch(fresh, &authored) == AFX_OK && !voice_held[0]);
     /* Gain set before the first NOTE was never lost: the NOTE projects it. */
     keyoff(fresh);
-    afx_gain_payload_t silent = {.gain = 0};
-    set_instance_gain(4, (const uint8_t *)&silent);
+    set_instance_gain(4, 0);
     assert(write_note(fresh, &note) == AFX_OK && registers[0][AFX_FIELD_TOTAL_LEVEL] == 0xff00);
     /* The NOTEs of one tick on silent voices, a stream's channels, start on
      * one write: each writes its key-on bit alone, and the flow's pass ends

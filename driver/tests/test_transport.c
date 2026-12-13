@@ -24,7 +24,7 @@ static size_t dma_size;
 static unsigned dma_transfers;
 static const uint8_t *expected_dma_source;
 static unsigned direct_dma_transfers;
-static unsigned asset_word_writes, asset_block_writes;
+static unsigned asset_word_writes, asset_block_writes, map_word_writes;
 static unsigned dma_fail_at;
 static size_t dma_max_size;
 static spu_dma_callback_t dma_callback;
@@ -217,6 +217,8 @@ void g2_write_32(uintptr_t address, uint32_t value) {
     assert(!(address & 3));
     if (running && address - 0xa0800000 >= asset_base && address - 0xa0800000 < AFX_ASSET_MAX)
         ++asset_word_writes;
+    if (address - 0xa0800000 >= AFX_CHANNEL_MAP_ARENA_ADDR && address - 0xa0800000 < AFX_PRIVATE_BASE)
+        ++map_word_writes;
     afx_write32(ram + (address - 0xa0800000), value);
 }
 uint64_t timer_ms_gettime64(void) { clock_ms += clock_step; return clock_ms; }

@@ -926,7 +926,7 @@ static void rebuild(uint32_t reference, uint32_t sequence, uint32_t flags,
                                                sections_bytes(section) + 4u);
     }
     if (context->reference != reference || context->state != AFX_PAUSED ||
-        (flags & ~AFX_REBUILD_RUN) || request.reserved[0] ||
+        (flags & ~AFX_REBUILD_RUN) ||
         request.state_count > (pool ? 0u : context->channels) ||
         !asset_range(request.states_address, request.state_count * sizeof(afx_restore_channel_t)) ||
         (song ? offset >= section_bytes :
@@ -996,78 +996,87 @@ static void rebuild(uint32_t reference, uint32_t sequence, uint32_t flags,
     publish(index, reference, state_word(context), sequence, AFX_OK,
             request.stream_position, request.next_deadline, context->max_lateness);
 }
-static void patch(uint32_t reference, uint32_t sequence, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
+/* A PATCH's fields onto a channel: values has count 16-bit values, one for
+ * each field of mask. What is refused is reported under sequence. */
+static void patch_fields(uint32_t reference, uint32_t sequence, uint32_t local_channel,
+                         uint32_t mask, const uint8_t *values, uint32_t count) {
     uint32_t index = reference_index(reference);
-    if (index >= AFX_MAX_FLOW_SLOTS) return;
-    afx_patch_payload_t request;
-    for (uint32_t i = 0; i < sizeof(request) / 4; ++i)
-        ((uint32_t *)&request)[i] = ((const uint32_t *)payload)[i];
     volatile afx_runtime_slot_t *context = &contexts[index];
-    /* Queued controls can arrive after END; preserve the terminal observation
-     * (or a newer generation), as gain and tempo updates already do. */
-    if (context->reference != reference) return;
     if ((context->state != AFX_RUNNING && context->state != AFX_PARKED) ||
         (context->flags & AFX_FLAG_POOL) ||
-        request.reserved[0] || request.reserved[1] || request.reserved[2] ||
-        request.local_channel >= context->channels || (request.mask & ~AFX_PATCH_FIELD_MASK) ||
-        afx_field_value_bytes(request.mask) > sizeof(request.values)) {
+        local_channel >= context->channels || (mask & ~AFX_PATCH_FIELD_MASK) ||
+        afx_field_value_bytes(mask) > count * 2u) {
         publish(index, reference, state_word(context), sequence, AFX_BAD_COMMAND,
-                stream_position(index, context), context->deadline, request.local_channel);
+                stream_position(index, context), context->deadline, local_channel);
         return;
     }
     /* Member by member: a brace initializer of the whole event makes GCC zero
      * the rest with a memset call, which the freestanding firmware lacks. */
     afx_event_t event;
     event.opcode = AFX_OP_PATCH;
-    event.channel = request.local_channel;
+    event.channel = local_channel;
     event.setup = 0;
     event.wait = event.join = event.bytes = 0;
-    event.mask = request.mask;
-    event.values = (const uint8_t *)request.values;
+    event.mask = mask;
+    event.values = values;
     /* A program may patch a channel right after activating its flow, before
      * the flow's first NOTE there: that NOTE keeps what it set. */
     uint32_t physical = 0;
-    int unsounded = physical_channel(context, request.local_channel, &physical) &&
+    int unsounded = physical_channel(context, local_channel, &physical) &&
                     !(voice_flags[physical] & VOICE_LATCHED);
     afx_result_t result = write_patch(context, &event);
     if (result)
         publish(index, reference, state_word(context), sequence, result,
-                stream_position(index, context), context->deadline, request.local_channel);
-    else if (unsounded) voice_held[physical] |= request.mask;
+                stream_position(index, context), context->deadline, local_channel);
+    else if (unsounded) voice_held[physical] |= mask;
 }
-static void set_instance_gain(uint32_t reference, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
-    afx_gain_payload_t request;
+static void patch(uint32_t reference, uint32_t flags, const afx_cmd_t *command) {
     uint32_t index = reference_index(reference);
-    for (uint32_t i = 0; i < sizeof(request) / 4; ++i)
-        ((uint32_t *)&request)[i] = ((const uint32_t *)payload)[i];
-    if (index >= AFX_MAX_FLOW_SLOTS || request.gain > 255 || request.reserved[0] ||
-        request.reserved[1] || request.reserved[2] || request.reserved[3] || request.reserved[4]) return;
+    /* Queued controls can arrive after END; preserve the terminal observation
+     * (or a newer generation), as gain and tempo updates already do. */
+    if (index >= AFX_MAX_FLOW_SLOTS || contexts[index].reference != reference) return;
+    uint32_t words[AFX_PATCH_VALUES / 2u];
+    if (flags & AFX_PATCH_SINGLE) {
+        /* One field, in the command's second word. It has no sequence: what
+         * is refused goes under the one the instance's record has. */
+        uint32_t word = command->value, field = AFX_PATCH_SINGLE_FIELD(word);
+        words[0] = AFX_PATCH_SINGLE_VALUE(word);
+        patch_fields(reference, OBSERVED[index].sequence, AFX_PATCH_SINGLE_CHANNEL(word),
+                     field < AFX_FIELD_COUNT ? 1u << field : ~0u, (const uint8_t *)words, 1);
+        return;
+    }
+    /* Of the payload, the words the mask's fields fill: no more were written. */
+    uint32_t target = command->payload_words[0], mask = AFX_PATCH_TARGET_MASK(target);
+    uint32_t count = afx_field_value_bytes(mask) / 2u;
+    if (count > AFX_PATCH_VALUES) count = 0; /* Refused. */
+    for (uint32_t i = 0; i < (count + 1u) / 2u; ++i) words[i] = command->payload_words[1u + i];
+    patch_fields(reference, command->sequence, AFX_PATCH_TARGET_CHANNEL(target), mask,
+                 (const uint8_t *)words, count);
+}
+static void set_instance_gain(uint32_t reference, uint32_t gain) {
+    uint32_t index = reference_index(reference);
+    if (index >= AFX_MAX_FLOW_SLOTS || gain > 255) return;
     volatile afx_runtime_slot_t *context = &contexts[index];
     if (context->reference != reference) return;
-    context->gain = (uint8_t)request.gain;
+    context->gain = (uint8_t)gain;
     if (context->flags & AFX_FLAG_POOL)
-        song_executor(context, 0)->gain = song_executor(context, 1)->gain = (uint8_t)request.gain;
+        song_executor(context, 0)->gain = song_executor(context, 1)->gain = (uint8_t)gain;
     for (uint32_t local = 0; local < context->channels; ++local) {
         uint32_t physical;
         if (physical_channel(context, local, &physical) && (voice_flags[physical] & VOICE_LATCHED)) {
-            write_projection(physical, 1u << AFX_FIELD_TOTAL_LEVEL, (uint8_t)request.gain);
+            write_projection(physical, 1u << AFX_FIELD_TOTAL_LEVEL, (uint8_t)gain);
         }
     }
 }
-static void set_instance_tempo(uint32_t reference, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
-    afx_tempo_payload_t request;
+static void set_instance_tempo(uint32_t reference, uint32_t period_q8_8) {
     uint32_t index = reference_index(reference);
-    for (uint32_t i = 0; i < sizeof(request) / 4; ++i)
-        ((uint32_t *)&request)[i] = ((const uint32_t *)payload)[i];
-    if (index >= AFX_MAX_FLOW_SLOTS || request.period_q8_8 < AFX_TEMPO_MIN ||
-        request.period_q8_8 > AFX_TEMPO_MAX) return;
-    for (uint32_t i = 0; i < 5u; ++i) if (request.reserved[i]) return;
+    if (index >= AFX_MAX_FLOW_SLOTS || period_q8_8 < AFX_TEMPO_MIN || period_q8_8 > AFX_TEMPO_MAX) return;
     volatile afx_runtime_slot_t *context = &contexts[index];
     if (context->reference != reference) return;
-    context->tempo_period_q8_8 = request.period_q8_8;
+    context->tempo_period_q8_8 = period_q8_8;
     if (context->flags & AFX_FLAG_POOL)
         song_executor(context, 0)->tempo_period_q8_8 =
-            song_executor(context, 1)->tempo_period_q8_8 = request.period_q8_8;
+            song_executor(context, 1)->tempo_period_q8_8 = period_q8_8;
 }
 static void set_lanes(uint32_t reference, uint32_t modifier, const uint8_t payload[AFX_CMD_PAYLOAD_BYTES]) {
     afx_lane_payload_t request;
@@ -1131,10 +1140,8 @@ static void dsp_control(uint32_t opcode, uint32_t reference, uint32_t sequence,
     for (uint32_t i = 0; i < sizeof(request); ++i) ((uint8_t *)&request)[i] = payload[i];
     uint32_t rbl = 0;
     while (rbl < 3 && request.ring_bytes > ((uint32_t)AFX_DSP_MIN_BYTES << rbl)) ++rbl;
-    uint32_t reserved = 0;
-    for (uint32_t i = 0; i < 4; ++i) reserved |= request.reserved[i];
     if (reference != AFX_DSP_SCENE_REFERENCE ||
-        (flags != 1 && !(opcode == AFX_CMD_DSP_ENABLE && flags == (1u | AFX_DSP_FLAG_HOST_INIT))) || reserved ||
+        (flags != 1 && !(opcode == AFX_CMD_DSP_ENABLE && flags == (1u | AFX_DSP_FLAG_HOST_INIT))) ||
         (opcode == AFX_CMD_DSP_DISABLE && (request.ring_address || request.ring_bytes)) ||
         (!request.ring_bytes && request.ring_address) ||
         (request.ring_bytes &&
@@ -1176,16 +1183,16 @@ static void process_command(const afx_cmd_t *command) {
         lifecycle(opcode, reference, command->sequence);
         break;
     case AFX_CMD_PATCH:
-        patch(reference, command->sequence, command->payload);
+        patch(reference, flags, command);
         break;
     case AFX_CMD_REBUILD:
         rebuild(reference, command->sequence, flags, command->payload);
         break;
     case AFX_CMD_INSTANCE_GAIN:
-        set_instance_gain(reference, command->payload);
+        set_instance_gain(reference, command->value);
         break;
     case AFX_CMD_INSTANCE_TEMPO:
-        set_instance_tempo(reference, command->payload);
+        set_instance_tempo(reference, command->value);
         break;
     case AFX_CMD_LANE_SET:
         set_lanes(reference, flags, command->payload);

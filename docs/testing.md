@@ -77,7 +77,10 @@ with the firmware running; it builds unchanged against any ABI with this
 API, so two trees compare call for call. `make -C driver commands-bench`
 builds `driver/build/bench_commands.elf`, which times a command's raw writes
 to a scratch ring: 64 and 32 bytes, under KOS's G2 lock, a copy of SA2's
-Shinobi lock or none, and the 32 bytes again with the ARM7 held in reset.
+Shinobi lock or none, and the 32 bytes again with the ARM7 held in reset;
+then commands of two to six words, the same with fewer waits on the FIFO,
+and some of them with other work between two commands, as a program has.
+It reads every command back.
 The classical
 player's `make frame-test` exercises its real loader and exits after all three
 pieces; its [README](../examples/music_player/README.md#hardware-frame-test)
