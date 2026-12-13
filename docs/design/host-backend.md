@@ -91,8 +91,9 @@ library's `g2_lock_scoped()` and `g2_fifo_wait()` do nothing. A host that runs
 the library on a Dreamcast with an SDK of its own, rather than KOS, may set
 `AFX_HOST_G2_LOCK=1`. The library then takes the bus once around each run of
 accesses that must not be split, as it does under KOS's `g2_lock_scoped()`: a
-command's sixteen words and its queue head, or a read of the queue's tail. The
-host provides five more functions, which `shim/platform_shim.h` declares with
+command's sixteen words and its queue head, a read of the queue's tail, the
+interrupt's clear with the event ring it announces, or an instance's observed
+record. The host provides five more functions, which `shim/platform_shim.h` declares with
 their contract:
 
 - `afx_host_g2_lock()` returns with no interrupt handler running, no G2 DMA

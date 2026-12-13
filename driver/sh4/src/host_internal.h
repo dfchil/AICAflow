@@ -203,6 +203,8 @@ void upload_dma_wait(void);
 void upload_dma_complete(void *ignored);
 void *upload_image_alloc(uint32_t size);
 uint32_t read_spu_word(uint32_t address);
+/* The same, for a caller holding g2_lock_scoped(). */
+uint32_t read_spu_word_raw(uint32_t address);
 void upload_words(uint32_t address, const void *data, uint32_t size);
 
 void maps_reset(void);

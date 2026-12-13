@@ -35,6 +35,9 @@ void *upload_image_alloc(uint32_t size) {
 uint32_t read_spu_word(uint32_t address) {
     return g2_read_32(g_spu_base + address);
 }
+uint32_t read_spu_word_raw(uint32_t address) {
+    return g2_read_32_raw(g_spu_base + address);
+}
 /* spu_memload rounds inputs to words. A private aligned bounce prevents it from
  * reading after a short, unaligned caller buffer. */
 void upload_words(uint32_t address, const void *data, uint32_t size) {

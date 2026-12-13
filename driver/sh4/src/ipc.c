@@ -47,10 +47,10 @@ static void host_irq_unmask(uint16_t code) {
     asic_evt_enable(code, ASIC_IRQ_DEFAULT);
 }
 /* Slots with news since the last call, from the event ring; every slot after
- * an overflow. */
+ * an overflow. The caller holds g2_lock_scoped(). */
 static uint64_t events_take(void) {
-    uint32_t head = read_spu_word(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_head));
-    uint32_t overflows = read_spu_word(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_overflows));
+    uint32_t head = read_spu_word_raw(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_head));
+    uint32_t overflows = read_spu_word_raw(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_overflows));
     uint64_t changed = 0;
     if (overflows != g_event_overflows || head - g_event_tail > AFX_EVENT_CAPACITY) {
         g_event_overflows = overflows;
@@ -58,7 +58,7 @@ static uint64_t events_take(void) {
     } else if (head != g_event_tail) {
         uint32_t words[AFX_EVENT_CAPACITY / 4];
         for (uint32_t i = 0; i < AFX_EVENT_CAPACITY / 4; ++i)
-            words[i] = read_spu_word(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, events) + i * 4u);
+            words[i] = read_spu_word_raw(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, events) + i * 4u);
         for (uint32_t at = g_event_tail; at != head; ++at) {
             uint32_t slot = at & (AFX_EVENT_CAPACITY - 1u);
             uint32_t index = (words[slot / 4u] >> ((slot & 3u) * 8u)) & 0xffu;
@@ -67,7 +67,7 @@ static uint64_t events_take(void) {
     }
     if (head != g_event_tail) {
         g_event_tail = head;
-        g2_write_32(g_spu_base + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_tail), head);
+        g2_write_32_raw(g_spu_base + AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_tail), head);
     }
     return changed;
 }
@@ -78,11 +78,18 @@ static void host_events(uint32_t code, void *data) {
     mutex_lock(&g_host_mutex);
     /* Clear before reading, and read the register back so the clear has landed:
      * news published before it is then visible to the reads that follow, and
-     * news published after it raises the interrupt again. */
-    g2_write_32(AICA_REG_SH4(AFX_AICA_MCIRE), AFX_AICA_MCI_SCPU);
-    (void)g2_read_32(AICA_REG_SH4(AFX_AICA_MCIPD));
-    if (g_ready && g_lifecycle) {
-        uint64_t changed = events_take();
+     * news published after it raises the interrupt again. One bus lock covers
+     * the clear and the ring. */
+    bool live = g_ready && g_lifecycle;
+    uint64_t changed = 0;
+    {
+        g2_lock_scoped();
+        g2_write_32_raw(AICA_REG_SH4(AFX_AICA_MCIRE), AFX_AICA_MCI_SCPU);
+        g2_fifo_wait();
+        (void)g2_read_32_raw(AICA_REG_SH4(AFX_AICA_MCIPD));
+        if (live) changed = events_take();
+    }
+    if (live) {
         for (uint32_t index = 0; index < AFX_MAX_FLOW_SLOTS; ++index)
             if (g_instances[index].live &&
                 ((changed >> index) & 1u || g_instances[index].recycle_wanted)) (void)update_slot(index);
@@ -165,16 +172,18 @@ int queue_command(uint32_t opcode, uint32_t reference, uint32_t sequence,
 bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *out) {
     if (index >= AFX_MAX_FLOW_SLOTS || !last_epoch || !out) return false;
     uint32_t base = AFX_OBSERVED_ADDR + index * sizeof(afx_observed_t);
-    uint32_t first = read_spu_word(base);
+    /* One bus lock for the record and its epoch read twice. */
+    g2_lock_scoped();
+    uint32_t first = read_spu_word_raw(base);
     if ((first & 1u) || first == *last_epoch) return false;
-    uint32_t state = read_spu_word(base + 8);
+    uint32_t state = read_spu_word_raw(base + 8);
     afx_instance_status_t copy = {
-        .reference = read_spu_word(base + 4), .state = state & AFX_STATE_MASK,
-        .sequence = read_spu_word(base + 12), .result = read_spu_word(base + 16),
-        .position = read_spu_word(base + 20), .next_deadline = read_spu_word(base + 24),
-        .detail = read_spu_word(base + 28), .loops = state >> AFX_STATE_LOOPS_SHIFT
+        .reference = read_spu_word_raw(base + 4), .state = state & AFX_STATE_MASK,
+        .sequence = read_spu_word_raw(base + 12), .result = read_spu_word_raw(base + 16),
+        .position = read_spu_word_raw(base + 20), .next_deadline = read_spu_word_raw(base + 24),
+        .detail = read_spu_word_raw(base + 28), .loops = state >> AFX_STATE_LOOPS_SHIFT
     };
-    if (first != read_spu_word(base) || (first & 1u)) return false;
+    if (first != read_spu_word_raw(base) || (first & 1u)) return false;
     *out = copy;
     *last_epoch = first;
     return true;
