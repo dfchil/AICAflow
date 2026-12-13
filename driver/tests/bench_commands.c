@@ -10,9 +10,17 @@
  * status twice, as syG2FifoWaitEmpty and syG2AicaFifoWaitEmpty do, and the
  * 32-byte writes with no lock at all, the floor. The store queues' ways
  * are skipped: on a console they lost words on the way to sound RAM. Last,
- * the 32-byte writes again with the ARM7 held in reset. The ring here is a
- * scratch allocation: the firmware runs idle and reads none of it. Every
- * way's last command is read back. */
+ * the 32-byte writes again with the ARM7 held in reset. Then commands of
+ * fewer words, 2 to 6 and the head, written as queue_command writes them
+ * (pio2 to pio6, and pio3sa2 under SA2's lock), and the waits on the FIFO
+ * taken away: none after the lock's own for 2, 3, 7 and 8 words and the head
+ * (pio2one to pio8one; eight and the head are one more than the FIFO holds),
+ * and only the one before the head for 8 (pio8mid). The ways ending in gap
+ * do other work between two commands, as a program does, so each command
+ * finds the FIFO drained; "gap" is that work alone, to take off theirs. The
+ * ring here is a scratch allocation: the firmware runs idle and reads none
+ * of it. Every command is read back, a ring's worth at a time, once the
+ * FIFO has drained and outside the time taken. */
 #include <kos.h>
 #include <aicaflow/host.h>
 #include <dc/g2bus.h>
@@ -30,11 +38,19 @@ static const uint8_t firmware[] = {
 #define ROUNDS 6u
 
 enum { LOCK, PIO64, PIO32, SQ64, SQ32, SQ64_HELD, SQ32_HELD, LOCK_SA2, PIO64_SA2, PIO32_SA2,
-       PIO32_BARE, WAYS };
+       PIO32_BARE, PIO2, PIO3, PIO4, PIO6, PIO3_SA2, PIO2_ONE, PIO3_ONE, PIO4_ONE, PIO6_ONE,
+       PIO7_ONE, PIO8_ONE, PIO8_MID, GAP, PIO32_GAP, PIO2_GAP, PIO3_GAP, PIO3_ONE_GAP,
+       PIO7_ONE_GAP, PIO8_ONE_GAP, WAYS };
 static const char *const names[WAYS] = {"lock", "pio64", "pio32", "sq64", "sq32",
                                         "sq64held", "sq32held", "locksa2", "pio64sa2",
-                                        "pio32sa2", "pio32bare"};
-static const uint32_t words_of[WAYS] = {0, 16, 8, 16, 8, 16, 8, 0, 16, 8, 8};
+                                        "pio32sa2", "pio32bare", "pio2", "pio3", "pio4", "pio6",
+                                        "pio3sa2", "pio2one", "pio3one", "pio4one", "pio6one",
+                                        "pio7one", "pio8one", "pio8mid", "gap", "pio32gap",
+                                        "pio2gap", "pio3gap", "pio3onegap", "pio7onegap",
+                                        "pio8onegap"};
+static const uint32_t words_of[WAYS] = {0, 16, 8, 16, 8, 16, 8, 0, 16, 8, 8,
+                                        2, 3, 4, 6, 3, 2, 3, 4, 6, 7, 8, 8,
+                                        0, 8, 2, 3, 3, 7, 8};
 
 static uint32_t g_ring, g_head;
 
@@ -118,6 +134,20 @@ static void pio(uint32_t command, const uint32_t *words, uint32_t count) {
     *spu_word(g_head) = command + 1u;
     g2_unlock(ctx);
 }
+/* fewer waits: the lock's own wait alone, or with the one before the head */
+static void pio_waits(uint32_t command, const uint32_t *words, uint32_t count, bool before_head) {
+    g2_ctx_t ctx = g2_lock();
+    volatile uint32_t *to = spu_word(g_ring + (command % SLOTS) * SLOT_BYTES);
+    for (uint32_t i = 0; i < count; ++i) to[i] = words[i];
+    if (before_head) g2_fifo_wait();
+    *spu_word(g_head) = command + 1u;
+    g2_unlock(ctx);
+}
+/* a program's work between two commands, some 20 us of it */
+static volatile uint32_t g_gap;
+static __attribute__((noinline)) void gap(void) {
+    for (uint32_t i = 0; i < 400; ++i) g_gap += i;
+}
 /* the store queues' way: a burst for each 32 bytes, then the head once they
  * have left the queues and the FIFO has drained. held: the caller locked the
  * queues on this slot's address */
@@ -156,27 +186,41 @@ int main(void) {
             /* The store queues lose words on the way to sound RAM (run2). */
             if (way == SQ64 || way == SQ32 || way == SQ64_HELD || way == SQ32_HELD) continue;
             if (way == SQ64_HELD || way == SQ32_HELD) held = sq_lock((void *)(SPU_RAM_BASE + g_ring));
-            uint64_t begin = timer_ns_gettime64();
-            for (uint32_t command = 0; command < COMMANDS; ++command) {
-                fill(words, command, way);
-                if (way == LOCK) lock_only();
-                else if (way == LOCK_SA2) sa2_unlock(sa2_lock());
-                else if (way == PIO64_SA2 || way == PIO32_SA2) pio_sa2(command, words, words_of[way]);
-                else if (way == PIO32_BARE) pio_bare(command, words, words_of[way]);
-                else if (way == PIO64 || way == PIO32) pio(command, words, words_of[way]);
-                else sq(command, words, words_of[way], held);
+            uint64_t spent = 0;
+            uint32_t bad_heads = 0, bad_words = 0;
+            for (uint32_t base = 0; base < COMMANDS; base += SLOTS) {
+                uint64_t begin = timer_ns_gettime64();
+                for (uint32_t command = base; command < base + SLOTS; ++command) {
+                    fill(words, command, way);
+                    if (way >= GAP) gap();
+                    if (way == LOCK) lock_only();
+                    else if (way == GAP) {}
+                    else if (way == LOCK_SA2) sa2_unlock(sa2_lock());
+                    else if (way == PIO64_SA2 || way == PIO32_SA2 || way == PIO3_SA2)
+                        pio_sa2(command, words, words_of[way]);
+                    else if (way == PIO32_BARE) pio_bare(command, words, words_of[way]);
+                    else if ((way >= PIO2_ONE && way <= PIO8_MID) || way >= PIO3_ONE_GAP)
+                        pio_waits(command, words, words_of[way], way == PIO8_MID);
+                    else if (way == PIO64 || way == PIO32 || way >= PIO2) pio(command, words, words_of[way]);
+                    else sq(command, words, words_of[way], held);
+                }
+                spent += timer_ns_gettime64() - begin;
+                /* this ring's worth of commands and the head, read back */
+                if (!words_of[way]) continue;
+                g2_fifo_wait();
+                bad_heads += *spu_word(g_head) != base + SLOTS;
+                for (uint32_t command = base; command < base + SLOTS; ++command) {
+                    fill(words, command, way);
+                    for (uint32_t i = 0; i < words_of[way]; ++i)
+                        bad_words += *spu_word(g_ring + (command % SLOTS) * SLOT_BYTES + i * 4u) != words[i];
+                }
             }
-            uint64_t spent = timer_ns_gettime64() - begin;
             if (held) sq_unlock();
             total[way] += spent;
-            /* the last command's words and the head, read back */
-            uint32_t last = COMMANDS - 1u,
-                     ok = !words_of[way] || *spu_word(g_head) == COMMANDS;
-            fill(words, last, way);
-            for (uint32_t i = 0; i < words_of[way]; ++i)
-                ok &= *spu_word(g_ring + (last % SLOTS) * SLOT_BYTES + i * 4u) == words[i];
-            printf("COMMANDS_BENCH way=%s round=%u ns_per_command=%llu verified=%u\n", names[way],
-                   (unsigned)round, (unsigned long long)(spent / COMMANDS), (unsigned)ok);
+            uint32_t ok = !bad_heads && !bad_words;
+            printf("COMMANDS_BENCH way=%s round=%u ns_per_command=%llu verified=%u bad_heads=%u bad_words=%u\n",
+                   names[way], (unsigned)round, (unsigned long long)(spent / COMMANDS), (unsigned)ok,
+                   (unsigned)bad_heads, (unsigned)bad_words);
             failures += !ok;
         }
     }
