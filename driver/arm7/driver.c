@@ -308,10 +308,19 @@ static volatile afx_song_control_t *song_control(const volatile afx_runtime_slot
 static volatile afx_runtime_slot_t *song_executor(const volatile afx_runtime_slot_t *song, uint32_t e) {
     return (volatile afx_runtime_slot_t *)AICA_RAM(song->pc + AFX_SONG_EXECUTOR_OFFSET(e));
 }
+/* count * AFX_SONG_SECTION_BYTES as an add and a shift: ARM7DI's MUL takes
+ * up to four cycles more, and a register for the constant. The empty asm
+ * keeps GCC from folding them back into the MUL its arm7di costs prefer. */
+_Static_assert(AFX_SONG_SECTION_BYTES == 12u, "sections_bytes is count * 12");
+static inline uint32_t sections_bytes(uint32_t count) {
+    uint32_t triple = count + (count << 1);
+    __asm__("" : "+r"(triple));
+    return triple << 2;
+}
 /* Points an executor at the section the order plays at position. */
 static void song_enter(volatile afx_runtime_slot_t *x, uint32_t image, uint32_t position) {
     uint32_t section = *(volatile uint16_t *)AICA_RAM(image + SONG_FIELD(image, order_offset) + position * 2u);
-    uint32_t entry = image + SONG_FIELD(image, sections_offset) + section * AFX_SONG_SECTION_BYTES;
+    uint32_t entry = image + SONG_FIELD(image, sections_offset) + sections_bytes(section);
     x->stream_start = *(volatile uint32_t *)AICA_RAM(entry);
     x->pc = image + x->stream_start;
     x->end = x->pc + *(volatile uint32_t *)AICA_RAM(entry + 4u);
@@ -705,7 +714,7 @@ static int song_valid(const afx_activation_t *activate) {
                          ((activate->flags & AFX_FLAG_LANES) ? channels : 0);
     if (!sections || !order || order > AFX_SONG_MAX_ORDER || (loop != AFX_SONG_NO_LOOP && loop >= order) ||
         !channels || channels > AFX_MAX_FLOW_CHANNELS || (table & 3u) || (order_at & 1u) ||
-        table < lanes_end || !range(table, sections * AFX_SONG_SECTION_BYTES, size) ||
+        table < lanes_end || !range(table, sections_bytes(sections), size) ||
         !range(order_at, order * 2u, size) ||
         SONG_FIELD(image, streams_offset) != activate->stream_offset ||
         SONG_FIELD(image, streams_size) != activate->stream_size ||
@@ -716,7 +725,7 @@ static int song_valid(const afx_activation_t *activate) {
                                       activate->setup_count * AFX_SETUP_BYTES + local) >= AFX_MAX_FLOW_CHANNELS)
                 return 0;
     for (uint32_t i = 0; i < sections; ++i) {
-        uint32_t entry = image + table + i * AFX_SONG_SECTION_BYTES;
+        uint32_t entry = image + table + sections_bytes(i);
         uint32_t offset = *(volatile uint32_t *)AICA_RAM(entry), bytes = *(volatile uint32_t *)AICA_RAM(entry + 4u);
         if (!bytes || offset < activate->stream_offset ||
             !range(offset - activate->stream_offset, bytes, activate->stream_size)) return 0;
@@ -914,7 +923,7 @@ static void rebuild(uint32_t reference, uint32_t sequence, uint32_t flags,
         uint32_t image = context->image_base;
         uint32_t section = *(volatile uint16_t *)AICA_RAM(image + SONG_FIELD(image, order_offset) + order * 2u);
         section_bytes = *(volatile uint32_t *)AICA_RAM(image + SONG_FIELD(image, sections_offset) +
-                                               section * AFX_SONG_SECTION_BYTES + 4u);
+                                               sections_bytes(section) + 4u);
     }
     if (context->reference != reference || context->state != AFX_PAUSED ||
         (flags & ~AFX_REBUILD_RUN) || request.reserved[0] ||

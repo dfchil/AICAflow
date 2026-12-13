@@ -107,7 +107,7 @@ globals_ += "\n#define SONG_FIELD(image, field) image_word(image, offsetof(afx_s
 names = ("range", "asset_range", "clear_words", "dsp_returns", "dsp_disable", "dsp_nop", "scene_result", "dsp_control", "reference_index",
          "multiply_gain", "apply_gain", "projected_mix", "projected_direct",
          "projected_pitch", "projected_dsp_send", "write_projection", "release_voice", "keyon_execute", "keyoff",
-         "image_word", "song_control", "song_executor", "song_enter",
+         "image_word", "song_control", "song_executor", "sections_bytes", "song_enter",
          "stream_position", "state_word", "install_voice", "write_restore", "pool_take", "pool_give",
          "song_map", "song_unmap", "song_start", "tick_due", "schedule_wait", "record_lateness",
          "complete", "song_next", "set_instance_gain", "set_lanes", "rebuild",

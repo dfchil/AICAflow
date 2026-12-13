@@ -215,6 +215,8 @@ the commit history.
   line. An instance slot is 128 bytes, laid out so that what every call reads
   fills its first line and the cached status its second. An asset slot is
   96 bytes, and the asset table comes from `memalign()`.
+- The firmware indexes song sections with an add and a shift instead of a
+  multiply, which the ARM7DI does in up to four more cycles.
 - A DSP scene's disable no longer zeroes its delay ring. The ring is freed
   as it is, and the next enable initializes its own ring as before. The
   ARM spent 40 ms clearing a 128 KiB ring word by word; on a console in
