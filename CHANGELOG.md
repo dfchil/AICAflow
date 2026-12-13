@@ -196,6 +196,11 @@ the commit history.
 
 ### Changed
 
+- `afx_instance_rebuild()`, `afx_instance_seek()`, `afx_instance_seek_checkpoint()`
+  and `afx_song_seek()` are in a source of their own, `driver/sh4/src/seek.c`,
+  2 KB of SH-4 code. The library's archive holds it as before. A program
+  that lists the library's sources itself adds it if it calls one of them,
+  and saves the 2 KB if it calls none.
 - A command is as long as what it has to say, firmware ABI 16. The SH-4's
   time for a command is the G2 FIFO's draining, about half a microsecond a
   word, so it writes only the words the command has, where it wrote eight.
