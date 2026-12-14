@@ -41,8 +41,9 @@ static void test_restart(void) {
     assert(afx_bank_load_memory(&bank, bank_file, sizeof(bank_file)) == AFX_OK);
     assert(afx_bank_flow_upload(&bank, flow_file, sizeof(flow_file), &flow) == AFX_OK);
     assert(afx_instance_activate(flow, &instance) == AFX_OK);
-    static int16_t audio[2 * 4410];
-    afx_host_audio_render(audio, 4410);
+    /* Every report of the activation is in before the restart, so what the
+     * library sees after it is the new start's own report. */
+    afx_test_sleep(100);
     assert(!afx_restarted());
     afx_host_spu_enable();
     for (int waited = 0; !afx_restarted() && waited < 200; ++waited) afx_test_sleep(10);
@@ -55,6 +56,7 @@ static void test_restart(void) {
     assert(afx_bank_load_memory(&bank, bank_file, sizeof(bank_file)) == AFX_OK);
     assert(afx_bank_flow_upload(&bank, flow_file, sizeof(flow_file), &flow) == AFX_OK);
     assert(afx_instance_activate(flow, &instance) == AFX_OK);
+    static int16_t audio[2 * 4410];
     afx_host_audio_render(audio, 4410);
     int peak = 0;
     for (unsigned i = 0; i < 2 * 4410; ++i)

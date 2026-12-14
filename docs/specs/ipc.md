@@ -152,7 +152,8 @@ since `afx_init()` cleared the region: 1 while all is well. A firmware that
 starts again under the program (a reset that no `afx_init()` asked for) has
 lost every instance and begins its queue counters at zero, so the SH-4's
 commands would never run again. At such a start it keeps the count, adds one,
-and counts an overflow as well. The worker looks at `boots` only when it finds
+and counts an overflow as well. The firmware leaves MCIEB alone, so the boot
+interrupt of such a start reaches the SH-4 through the bit `afx_init()` set. The worker looks at `boots` only when it finds
 an overflow, so a report costs no read more than before; a count other than 1
 ends the library's use of the firmware: it reads no record, sends no command
 (`-AFX_UNSUPPORTED`), and `afx_restarted()` returns true until the program

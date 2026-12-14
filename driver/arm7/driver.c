@@ -1249,7 +1249,9 @@ static void drain_commands(void) {
 #endif
 void arm_main(void) {
     AICA_REG_WRITE(0x289c, 0); /* SCIEB */
-    AICA_REG_WRITE(0x28b4, 0); /* MCIEB */
+    /* MCIEB is the host's: afx_init() clears it before the firmware starts
+     * and sets it to hear the boot report. A start under the host finds it
+     * set, and that start's report gets through. */
     AICA_REG_WRITE(0x28a4, 0x7ff); /* SCIRE */
     AICA_REG_WRITE(0x28bc, 0x7ff); /* MCIRE */
     AICA_REG_WRITE(0x28a8, 0x18); /* SCILV0 */

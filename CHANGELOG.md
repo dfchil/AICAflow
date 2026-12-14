@@ -13,7 +13,9 @@ the commit history.
   until now every later command was refused in silence and no sound came
   back. The firmware counts its starts in the queue header (`boots`) and
   counts an overflow at each one after the first; the SH-4 reads the count
-  only where it finds an overflow, so a report costs no G2 read more. From
+  only where it finds an overflow, so a report costs no G2 read more. The
+  firmware no longer clears MCIEB when it starts (the SH-4 does, in
+  `afx_init()`), or a restart's boot report would not get through. From
   then on calls that send a command return `-AFX_UNSUPPORTED`, and
   `afx_shutdown()` with `afx_init()` starts the driver again. Checked on the
   host backend with the real firmware (`driver/host/tests/test_host.c`); not
