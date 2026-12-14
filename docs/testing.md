@@ -59,6 +59,11 @@ which checks the command semantics on the console and prints `AFX_CMD PASS`:
 STOP right behind ACTIVATE, channels back at STOP with all 64 in use,
 `afx_instance_replace()`, `afx_asset_release()`, and a PATCH sent before a
 channel's first NOTE, read back from the channel's DIRECT register.
+`make -C driver restart-check` builds `driver/build/check_restart.elf`, which
+resets the ARM7 under the running driver, through the AICA's reset bit and
+through KOS's `spu_disable()` and `spu_enable()`, and prints `AFX_RESTART PASS`
+when `afx_restarted()` reports each reset, the command calls refuse, and
+`afx_shutdown()` with `afx_init()` plays again. The tone stops at each reset.
 `make -C driver banks-check` builds `driver/build/check_banks.elf`, which
 prints `AFX_BANKS PASS` when a flow whose setup is in bank slot 1 sounds from
 that bank (its sample address read back beside a one-bank instance) and both

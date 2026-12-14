@@ -88,6 +88,17 @@ commands-check:
 	python3 tests/make_fixtures.py build
 	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/check_commands.c sh4/libaicaflow_host.a -o build/check_commands.elf
 
+# A restart of the ARM7 under the running driver, on the console
+# (tests/check_restart.c): afx_restarted() reports it, the command calls
+# refuse, and afx_shutdown() with afx_init() plays again. Listen as well: the
+# tone stops at each reset and comes back after each start.
+restart-check:
+	$(MAKE) -C arm7
+	$(MAKE) -C sh4
+	mkdir -p build
+	python3 tests/make_fixtures.py build
+	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/check_restart.c sh4/libaicaflow_host.a -o build/check_restart.elf
+
 # Flows that play from several banks on the console (tests/check_banks.c):
 # a setup in bank slot 1 sounds from that bank; the banks go with the flow.
 banks-check:
@@ -143,6 +154,6 @@ upload-bench:
 	mkdir -p build
 	kos-cc -std=gnu23 -O2 -Wall -Wextra -Werror -Iformat/include -Iinclude -Ish4/include tests/bench_upload.c sh4/libaicaflow_host.a -o build/bench_upload.elf
 
-.PHONY: smoke check layout timer-check song-check commands-check banks-check scenes-check stream-check adx-check upload-bench commands-bench api-bench
+.PHONY: smoke check layout timer-check song-check commands-check restart-check banks-check scenes-check stream-check adx-check upload-bench commands-bench api-bench
 
 build/test_protocol build/test_bank build/test_bank_trusted build/test_dsp build/afx_validate: $(wildcard format/include/aicaflow/*.h) include/aicaflow/firmware.h

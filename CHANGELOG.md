@@ -18,8 +18,11 @@ the commit history.
   `afx_init()`), or a restart's boot report would not get through. From
   then on calls that send a command return `-AFX_UNSUPPORTED`, and
   `afx_shutdown()` with `afx_init()` starts the driver again. Checked on the
-  host backend with the real firmware (`driver/host/tests/test_host.c`); not
-  run on a console.
+  host backend with the real firmware (`driver/host/tests/test_host.c`), and
+  on a console on 14 December 2026 with `make -C driver restart-check`: the
+  ARM7 reset through the AICA's reset bit, and through KOS's `spu_disable()`
+  and `spu_enable()`, was reported 29 ms later each time, and the tone
+  stopped and came back after a new `afx_init()`.
 - `afx_stream_write_lent()` and `afx_stream_lending()`: a stream write whose
   G2 DMA reads whole 32-byte blocks from the caller's aligned buffers, with
   no copy into the stage; a part block, or data written while other data is
