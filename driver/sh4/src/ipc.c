@@ -40,6 +40,8 @@ uint32_t const g_spu_base = AFX_SPU_RAM_BASE_SH4;
 static volatile bool g_host_irq_seen;
 volatile bool g_host_long_hold;
 static uint32_t g_event_tail, g_event_overflows;
+/* The firmware started again under the library; see afx_restarted(). */
+static bool g_restarted;
 static void host_irq_mask(uint16_t code) {
     asic_evt_disable(code, ASIC_IRQ_DEFAULT);
     g_host_irq_seen = true;
@@ -54,6 +56,14 @@ static uint64_t events_take(void) {
     uint32_t overflows = read_spu_word_raw(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, event_overflows));
     uint64_t changed = 0;
     if (overflows != g_event_overflows || head - g_event_tail > AFX_EVENT_CAPACITY) {
+        /* A firmware that started again counts an overflow and a second
+         * start. Its records and its queue are new: nothing is read from
+         * them, and no command goes to it. */
+        if (read_spu_word_raw(AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, boots)) != 1u) {
+            g_restarted = true;
+            g_lifecycle = false;
+            return 0;
+        }
         g_event_overflows = overflows;
         changed = UINT64_MAX;
     } else {
@@ -94,7 +104,7 @@ static void host_events(uint32_t code, void *data) {
         (void)g2_read_32_raw(AICA_REG_SH4(AFX_AICA_MCIPD));
         if (live) changed = events_take();
     }
-    if (live) {
+    if (live && !g_restarted) {
         /* The live slots with news, and those whose RECYCLE a full ring held
          * back, in slot order; no other slot is looked at. */
         for (uint64_t slots = (changed | g_recycles_held) & g_live_slots; slots; slots &= slots - 1u)
@@ -226,7 +236,7 @@ int afx_init(const void *firmware, uint32_t size) {
     afx_firmware_info_t info;
     afx_result_t valid = afx_firmware_validate(firmware, size, &info);
     if (valid) return -(int)valid; /* No reset on rejected image. */
-    g_ready = g_lifecycle = false;
+    g_ready = g_lifecycle = g_restarted = false;
     stop_driver();
     /* Assets are uploaded before use and a DSP ring is filled when its scene
      * is programmed. Only the control region needs a known state: a stale
@@ -264,6 +274,9 @@ void afx_shutdown(void) {
     g_ready = g_lifecycle = false;
     stop_driver();
     (void)allocator_reset(0);
+}
+bool afx_restarted(void) {
+    return g_restarted;
 }
 uint32_t afx_status_heartbeat(void) {
     return read_spu_word(AFX_STATUS_ADDR + offsetof(afx_status_t, heartbeat));

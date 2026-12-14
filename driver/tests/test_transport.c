@@ -240,6 +240,13 @@ void spu_enable(void) {
     afx_write32(s + offsetof(afx_status_t, asset_limit), AFX_ASSET_MAX);
     afx_write32(s + offsetof(afx_status_t, private_end), afx_read32(m + 24));
     afx_write32(s + offsetof(afx_status_t, stack_base), AFX_STACK_BASE);
+    /* As the firmware does: a start counted, and after the first an overflow. */
+    uint8_t *queue = ram + AFX_QUEUE_ADDR;
+    uint32_t boots = afx_read32(queue + offsetof(afx_cmd_queue_t, boots));
+    afx_write32(queue + offsetof(afx_cmd_queue_t, boots), boots + 1u);
+    if (boots)
+        afx_write32(queue + offsetof(afx_cmd_queue_t, event_overflows),
+                    afx_read32(queue + offsetof(afx_cmd_queue_t, event_overflows)) + 1u);
     if (irq_boot_raise) irq_raise();
 }
 static void observed(uint32_t index, uint32_t reference, uint32_t state,

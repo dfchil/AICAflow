@@ -7,6 +7,17 @@ the commit history.
 
 ### Added
 
+- `afx_restarted()`, firmware ABI 17: the library sees a sound processor that
+  starts the firmware again under the program. Such a firmware has lost every
+  instance and begins its queue counters at zero while the SH-4's go on, so
+  until now every later command was refused in silence and no sound came
+  back. The firmware counts its starts in the queue header (`boots`) and
+  counts an overflow at each one after the first; the SH-4 reads the count
+  only where it finds an overflow, so a report costs no G2 read more. From
+  then on calls that send a command return `-AFX_UNSUPPORTED`, and
+  `afx_shutdown()` with `afx_init()` starts the driver again. Checked on the
+  host backend with the real firmware (`driver/host/tests/test_host.c`); not
+  run on a console.
 - `afx_stream_write_lent()` and `afx_stream_lending()`: a stream write whose
   G2 DMA reads whole 32-byte blocks from the caller's aligned buffers, with
   no copy into the stage; a part block, or data written while other data is

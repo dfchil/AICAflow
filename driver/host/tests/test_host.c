@@ -28,7 +28,44 @@ static void on_end(afx_instance_t instance, const afx_instance_status_t *status,
     ended = 1;
 }
 
+void afx_host_spu_enable(void);
+
+/* The sound processor starts the firmware again under the program, its memory
+ * as it was: the library sees it at the boot report, sends it nothing more,
+ * and a new afx_init() plays again. */
+static void test_restart(void) {
+    assert(afx_init(firmware, sizeof(firmware)) == AFX_OK && !afx_restarted());
+    afx_bank_t bank = {0};
+    afx_asset_t flow;
+    afx_instance_t instance, other;
+    assert(afx_bank_load_memory(&bank, bank_file, sizeof(bank_file)) == AFX_OK);
+    assert(afx_bank_flow_upload(&bank, flow_file, sizeof(flow_file), &flow) == AFX_OK);
+    assert(afx_instance_activate(flow, &instance) == AFX_OK);
+    static int16_t audio[2 * 4410];
+    afx_host_audio_render(audio, 4410);
+    assert(!afx_restarted());
+    afx_host_spu_enable();
+    for (int waited = 0; !afx_restarted() && waited < 200; ++waited) afx_test_sleep(10);
+    assert(afx_restarted());
+    assert(afx_instance_stop(instance) == -AFX_UNSUPPORTED);
+    assert(afx_instance_activate(flow, &other) == -AFX_UNSUPPORTED);
+    afx_shutdown();
+    assert(afx_init(firmware, sizeof(firmware)) == AFX_OK && !afx_restarted());
+    bank = (afx_bank_t){0};
+    assert(afx_bank_load_memory(&bank, bank_file, sizeof(bank_file)) == AFX_OK);
+    assert(afx_bank_flow_upload(&bank, flow_file, sizeof(flow_file), &flow) == AFX_OK);
+    assert(afx_instance_activate(flow, &instance) == AFX_OK);
+    afx_host_audio_render(audio, 4410);
+    int peak = 0;
+    for (unsigned i = 0; i < 2 * 4410; ++i)
+        if (abs(audio[i]) > peak) peak = abs(audio[i]);
+    assert(peak > 0 && !afx_restarted());
+    afx_shutdown();
+    puts("restart seen, and the driver started again");
+}
+
 int main(void) {
+    test_restart();
     assert(afx_init(firmware, sizeof(firmware)) == AFX_OK);
     afx_bank_t bank = {0};
     afx_asset_t flow;

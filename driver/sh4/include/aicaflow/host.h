@@ -74,6 +74,14 @@ typedef struct {
  * the firmware's boot report does not arrive through it. */
 int afx_init(const void *arm7_firmware, uint32_t firmware_size);
 void afx_shutdown(void);
+/* True once the sound processor has started the firmware again under the
+ * program: a reset that no afx_init() asked for. What played is silent, the
+ * firmware knows none of the instances, and no end callback comes for them.
+ * The library sees it at the firmware's boot report, through the interrupt,
+ * and from then on every call that sends a command returns -AFX_UNSUPPORTED.
+ * afx_shutdown() and afx_init() start the driver again, with its memory
+ * empty: the program loads its banks and flows anew. False after afx_init(). */
+bool afx_restarted(void);
 
 uint32_t afx_mem_alloc(uint32_t size, uint32_t align);
 int afx_mem_free(uint32_t spu_addr);

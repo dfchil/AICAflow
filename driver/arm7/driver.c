@@ -1258,7 +1258,14 @@ void arm_main(void) {
     AICA_REG_WRITE(0x2800, 0); /* master mute */
     if (initialized_data_probe != 0x41584632) { STATUS->error = AFX_BAD_FIRMWARE; return; }
 
+    /* afx_init() clears this region before it starts the firmware, so a count
+     * found here is of starts under one host. A start after the first lost
+     * what the host believes is playing: it counts as an overflow too, which
+     * is where the host looks at the count. */
+    uint32_t boots = QUEUE->boots, overflows = QUEUE->event_overflows;
     clear_words((volatile uint32_t *)QUEUE, sizeof(*QUEUE) / 4);
+    QUEUE->boots = boots + 1u;
+    if (boots) QUEUE->event_overflows = overflows + 1u;
     clear_words((volatile uint32_t *)OBSERVED, AFX_MAX_FLOW_SLOTS * sizeof(*OBSERVED) / 4);
     STATUS->abi = AFX_ABI_VERSION;
     STATUS->layout_id = AFX_LAYOUT_ID;

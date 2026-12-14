@@ -7,7 +7,7 @@ ARM7 executor. Applications should use the public SH-4 API in
 driver/sh4/include/aicaflow/host.h, not write the queue directly. This document
 describes the wire contract used by that API.
 
-The current firmware ABI is 15 and its fixed layout ID is defined in
+The current firmware ABI is 17 and its fixed layout ID is defined in
 driver/include/aicaflow/protocol.h. Bootstrap rejects a firmware image that
 does not report matching values.
 
@@ -147,6 +147,17 @@ an overflow instead. A RUNNING record republished with only a new position,
 deadline or detail is not news. The firmware also raises the interrupt once
 after boot.
 
+The queue header's ARM7 region also holds `boots`, the firmware's starts
+since `afx_init()` cleared the region: 1 while all is well. A firmware that
+starts again under the program (a reset that no `afx_init()` asked for) has
+lost every instance and begins its queue counters at zero, so the SH-4's
+commands would never run again. At such a start it keeps the count, adds one,
+and counts an overflow as well. The worker looks at `boots` only when it finds
+an overflow, so a report costs no read more than before; a count other than 1
+ends the library's use of the firmware: it reads no record, sends no command
+(`-AFX_UNSUPPORTED`), and `afx_restarted()` returns true until the program
+calls `afx_shutdown()` and `afx_init()`.
+
 At `afx_init()` the SH-4 registers a KOS threaded handler, enables bit 5 in
 MCIEB, and fails with `AFX_TIMEOUT` if the boot interrupt does not arrive. In
 interrupt context the handler only masks the ASIC event; KOS calls that part
@@ -233,6 +244,11 @@ requires them zero. INSTANCE_GAIN, INSTANCE_TEMPO and a PATCH of one field
 carry their value in place of a sequence. A PATCH of more fields has its
 channel and mask in one word and carries ten values instead of eight. ABI 15
 and ABI 16 refuse each other at bootstrap.
+
+ABI 17 counts the firmware's starts in the queue header (Status reports
+above), in the word that padded its ARM7 region. An ABI 16 firmware leaves
+the word zero, which an ABI 17 host would read as a restart at the first
+overflow; the two refuse each other at bootstrap.
 
 ## Activation
 

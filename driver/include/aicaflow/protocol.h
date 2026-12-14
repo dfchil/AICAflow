@@ -5,7 +5,8 @@
 #include <aicaflow/limits.h>
 #include <aicaflow/result.h>
 
-/* ABI 16: a command is as many words as it has to say, eight at most, and
+/* ABI 17: the firmware counts its starts in the queue header (boots), so the
+ * host sees one that no afx_init() asked for. ABI 16: a command is as many words as it has to say, eight at most, and
  * the host writes no more of the ring's entry: STOP, PAUSE and RECYCLE are
  * two, INSTANCE_GAIN and INSTANCE_TEMPO carry their value where the others
  * have a sequence, and a PATCH of one field is two words as well
@@ -27,7 +28,7 @@
  * bank-relative playback, compact state and allocated DSP rings.
  * Firmware/host must match.
  * Shared with the assembler and linker. All wire integers are LE. */
-#define AFX_ABI_VERSION 16
+#define AFX_ABI_VERSION 17
 #define AFX_FIRMWARE_MAGIC 0x32524641
 #define AFX_STATUS_MAGIC 0x32534641
 #define AFX_LAYOUT_ID 0x20261213
@@ -198,7 +199,7 @@ typedef struct {
     volatile uint32_t tail; /* Command consumer counter; wraps modulo 2^32. */
     volatile uint32_t event_head; /* Event producer counter; wraps modulo 2^32. */
     volatile uint32_t event_overflows; /* Events dropped because the ring was full; the host then rereads every record. */
-    uint32_t reserved_tail; /* Padding aligns the event ring. */
+    volatile uint32_t boots; /* Starts of the firmware since afx_init() cleared the region: 1, or more after a restart under the host. */
     volatile uint8_t events[AFX_EVENT_CAPACITY]; /* Slot index per event, at counter modulo capacity. */
     afx_cmd_t commands[AFX_CMD_QUEUE_CAPACITY]; /* Fixed-size ring entries, indexed by counter modulo capacity. */
 } afx_cmd_queue_t;
