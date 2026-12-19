@@ -262,9 +262,9 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   s.active = true;
   int result = AFX_OK;
   if (options->sound) {
-    result = splash_audio_load(&splash_aicaflow_sound);
+    result = afx_splash_sound_load(&splash_aicaflow_sound);
     if (result != AFX_OK) {
-      splash_audio_unload();
+      afx_splash_sound_unload();
     }
     s.sound = result == AFX_OK;
   }
@@ -291,8 +291,8 @@ bool afx_splash_update(float seconds) {
   /* The first update starts the clock and the sound together. */
   if (!s.started) {
     s.started = true;
-    if (s.sound && splash_audio_start() != AFX_OK) {
-      splash_audio_unload();
+    if (s.sound && afx_splash_sound_start() != AFX_OK) {
+      afx_splash_sound_unload();
       s.sound = false;
     }
   } else {
@@ -324,9 +324,9 @@ bool afx_splash_update(float seconds) {
   if (s.sound) {
     if (s.skipped) {
       const float left = splash_clamp((s.fade_out_end - t) / SKIP_SECONDS, 0.0f, 1.0f);
-      splash_audio_gain((uint8_t)lroundf(255.0f * left * left));
+      afx_splash_sound_gain((uint8_t)lroundf(255.0f * left * left));
     }
-    if (s.flow_ended < 0.0f && splash_audio_ended()) {
+    if (s.flow_ended < 0.0f && afx_splash_sound_ended()) {
       s.flow_ended = s.clock;
     }
   }
@@ -354,7 +354,7 @@ void afx_splash_skip(void) {
 
 void afx_splash_end(void) {
   if (s.active && s.sound) {
-    splash_audio_unload();
+    afx_splash_sound_unload();
   }
   s.active = false;
   s.sound = false;

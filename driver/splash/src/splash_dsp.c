@@ -39,14 +39,14 @@ static int step(afx_dsp_program_t *p, uint8_t index, afx_dsp_step_t s, double co
  *   110-124 left and right: room combs (TEMP100-112) plus resonators. */
 #define T_IN 40
 #define T_Z(k) (20 + 4 * (k))
-int splash_resonator_room(afx_dsp_program_t *p, const splash_resonators_t *res) {
+int splash_resonator_room(afx_dsp_program_t *p, const afx_splash_resonators_t *res) {
   int r = afx_dsp_program_room(p, res->room_feedback, res->room_damping, false, 256, false);
   /* The first allpass reads the mixed input from TEMP. Its coefficients stay. */
   if (!r) r = afx_dsp_program_step(p, 5, &(afx_dsp_step_t){.tra = T_IN + 1, .bsel = 1, .ysel = AFX_DSP_Y_COEF});
   if (!r) r = afx_dsp_program_step(p, 6, &(afx_dsp_step_t){.tra = T_IN + 1, .zero = 1, .twt = 1, .twa = 80,
                                                            .ysel = AFX_DSP_Y_COEF});
   for (uint8_t i = 72; !r && i < 82; ++i) r = step(p, i, (afx_dsp_step_t){.zero = 1}, 0.0);
-  for (uint8_t k = 0; !r && k < SPLASH_RESONATORS; ++k) {
+  for (uint8_t k = 0; !r && k < AFX_SPLASH_RESONATORS; ++k) {
     const uint8_t b = (uint8_t)(82 + 8 * k), mems = (uint8_t)(10 + k), z = (uint8_t)T_Z(k);
     const double samples = 44100.0 / res->hz[k] - (1.0 - res->damp) / res->damp;
     const uint16_t length = (uint16_t)lround(samples), base = (uint16_t)(49152u + 2048u * k);
@@ -62,7 +62,7 @@ int splash_resonator_room(afx_dsp_program_t *p, const splash_resonators_t *res) 
     if (!r) r = afx_dsp_program_address(p, (uint8_t)(13 + 2 * k), base);
   }
   if (!r) r = step(p, 106, (afx_dsp_step_t){.ira = AFX_DSP_INPUT_MIXS0, .xsel = 1, .zero = 1}, 1.0);
-  for (uint8_t k = 0; !r && k < SPLASH_RESONATORS; ++k)
+  for (uint8_t k = 0; !r && k < AFX_SPLASH_RESONATORS; ++k)
     r = step(p, (uint8_t)(107 + k), (afx_dsp_step_t){.tra = (uint8_t)T_Z(k), .bsel = 1}, res->to_room);
   /* Each side: the room's four combs, alternating 1/4 and 1/8 as the room
    * prefab weights them, then the resonators; the side's first step also
@@ -79,7 +79,7 @@ int splash_resonator_room(afx_dsp_program_t *p, const splash_resonators_t *res) 
       }
       r = step(p, (uint8_t)(b + i), s, (i % 2 == side ? 0.25 : 0.125) * res->room_wet);
     }
-    for (uint8_t k = 0; !r && k < SPLASH_RESONATORS; ++k)
+    for (uint8_t k = 0; !r && k < AFX_SPLASH_RESONATORS; ++k)
       r = step(p, (uint8_t)(b + 4 + k), (afx_dsp_step_t){.tra = (uint8_t)T_Z(k), .bsel = 1},
                side ? res->right[k] : res->left[k]);
   }

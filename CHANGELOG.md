@@ -7,17 +7,14 @@ the commit history.
 
 ### Added
 
-- The sound for enDjinn's splash screen, `<aicaflow/endjinn_splash.h>` in
-  the splash library: the lamp engine, timed to enDjinn's picture, a brass
-  lamp's engine chugging at the picture's crank speed, the smoke swirling up
-  and landing as the logo with a gong and glints, over a struck plate and a
-  music box tine made by modal synthesis, ringing on in a hall with the
-  splash's resonators on D. Its five calls take enDjinn's
-  `enj_splash_sound_t` arguments (`AFX_ENDJINN_SPLASH_SOUND`).
-  `tools/endjinn_sound.c` writes it; bank 75 KB, flow 18 KB. The two
-  splashes now share their player and DSP program (`src/splash_audio.c`,
-  `src/splash_dsp.c`); AICAflow's own splash installs the same DSP program,
-  byte for byte, as before.
+- `<aicaflow/splash_sound.h>` in the splash library: its sound player,
+  public, for a program's own splash. It plays a generated bank and flow
+  once through the splash's room and three resonators, tuned by an
+  `afx_splash_resonators_t`; enDjinn's splash plays its sound with it. The
+  AICAflow splash plays its fanfare the same way and installs the same DSP
+  program, byte for byte, as before (`src/splash_dsp.c`,
+  `src/splash_aicaflow_sound.c`). `tools/embed_assets.py` takes the arrays'
+  prefix, so it writes any splash sound's.
 - `afx_stream_write_lent()` and `afx_stream_lending()`: a stream write whose
   G2 DMA reads whole 32-byte blocks from the caller's aligned buffers, with
   no copy into the stage; a part block, or data written while other data is

@@ -7,7 +7,7 @@
  * right. A short pulse puts the same energy into each harmonic, so the
  * higher combs, with fewer and stronger harmonics below the damping, are
  * turned down to match. */
-static const splash_resonators_t resonators = {
+static const afx_splash_resonators_t resonators = {
     .room_feedback = 25600,
     .room_damping = 12000,
     .room_wet = 1.25,
@@ -20,6 +20,6 @@ static const splash_resonators_t resonators = {
     .to_room = 0.3,
 };
 
-const splash_sound_t splash_aicaflow_sound = {
+const afx_splash_sound_t splash_aicaflow_sound = {
     splash_bank, sizeof(splash_bank), splash_flow, sizeof(splash_flow), &resonators,
 };

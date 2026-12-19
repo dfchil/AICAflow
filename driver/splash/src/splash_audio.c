@@ -1,4 +1,6 @@
-#include "splash_audio.h"
+#include <aicaflow/splash_sound.h>
+
+#include "splash_dsp.h"
 
 #include <aicaflow/bank.h>
 #include <aicaflow/dsp.h>
@@ -17,7 +19,7 @@ static bool seen_running;
 
 /* AICAflow is already running: the program started it. The scene goes in
  * first, so its delay ring does not split the asset arena. */
-int splash_audio_load(const splash_sound_t *sound) {
+int afx_splash_sound_load(const afx_splash_sound_t *sound) {
   afx_dsp_program_t program;
   bank = (afx_bank_t){0};
   flow = 0;
@@ -37,10 +39,10 @@ int splash_audio_load(const splash_sound_t *sound) {
   return result;
 }
 
-int splash_audio_start(void) { return afx_instance_activate(flow, &instance); }
+int afx_splash_sound_start(void) { return afx_instance_activate(flow, &instance); }
 
 /* Polled rather than through the end callback, which belongs to the program. */
-bool splash_audio_ended(void) {
+bool afx_splash_sound_ended(void) {
   afx_instance_status_t status;
   if (!instance) {
     return true;
@@ -56,15 +58,15 @@ bool splash_audio_ended(void) {
   return state == AFX_DONE || state == AFX_ERROR;
 }
 
-void splash_audio_gain(uint8_t gain) {
+void afx_splash_sound_gain(uint8_t gain) {
   if (instance) {
     (void)afx_instance_gain(instance, gain);
   }
 }
 
 /* A flow or bank still in use is freed once its instance is recycled. */
-void splash_audio_unload(void) {
-  if (instance && !splash_audio_ended()) {
+void afx_splash_sound_unload(void) {
+  if (instance && !afx_splash_sound_ended()) {
     (void)afx_instance_stop(instance);
   }
   if (flow) {
