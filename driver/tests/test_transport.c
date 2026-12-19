@@ -11,7 +11,7 @@
 #include <pthread.h>
 
 static uint8_t ram[AFX_AICA_RAM_SIZE];
-static uint8_t dsp_registers[0x4000];
+static uint8_t dsp_registers[0x4600]; /* up to EXTS, past EFREG */
 static int running, boot_ok = 1;
 static unsigned resets;
 static uint32_t asset_base;
