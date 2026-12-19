@@ -197,12 +197,60 @@ sympathetic strings.
 Note: MASA, the field that picks a MADRS address, is five bits. The combs use
 MADRS 12–17, past the room's 0–11.
 
+## enDjinn's splash
+
+The library also holds the sound for
+[enDjinn's splash screen](../../dependencies/enDjinn/docs/splash.md), which
+enDjinn draws and leaves the sound of to the program. It is the lamp engine
+and timed to enDjinn's picture: a brass lamp glints and its lid clanks; its
+engine chugs and ticks at the picture's own crank speed over a flywheel's
+whir; the smoke swirls up over low air and a deep D, is pulled into the logo
+and lands with a boom, a gong and a shimmer of glints; the tail's pixels
+spark into place, the smoke lifts off over a bowed gong, a glint sweeps up
+as the eyes open and the blink ticks twice. About 5.8 s.
+
+`<aicaflow/endjinn_splash.h>` has five calls with the arguments of enDjinn's
+`enj_splash_sound_t`, and `AFX_ENDJINN_SPLASH_SOUND` to fill one:
+
+```c
+#include <aicaflow/endjinn_splash.h>
+#include <enDjinn/enj_splash.h>
+
+static const enj_splash_sound_t sound = AFX_ENDJINN_SPLASH_SOUND;
+enj_splash_options_t options = ENJ_SPLASH_DEFAULTS;
+options.sound = &sound;
+enj_splash_push(&options);
+```
+
+AICAflow must be initialised. As the AICAflow splash's does, the sound
+installs its own DSP program and frees it, its bank and its flow when
+enDjinn unloads it; install the program's own DSP scene after the splash.
+The two splashes share one player, so they cannot play at once.
+
+`tools/endjinn_sound.c` writes it with the same event compiler:
+
+- **Bank** (75 KB): a struck steel plate, 0.7 s at 22.05 kHz, made by modal
+  synthesis: twenty partials at a plate's inharmonic ratios to A3, each a
+  slightly detuned pair so that it beats, the higher ones dying sooner,
+  after a click of noise; a music box tine, 0.8 s, three cantilever modes
+  over A5; a noise loop (8 KB, 8-bit); and a saw and a sine cycle. Played
+  higher and with short envelopes, the plate is also the engine's ticks, the
+  sparks and the blink; played low and long, the gongs.
+- **Flow**: 2349 events, 18 KB, on 22 channels. The engine's chugs follow
+  enDjinn's `lamp_hz`, integrated a millisecond at a time; the smoke's
+  events run `LAMP_PRE` (0.8 s, `ENJ_SPLASH_LAMP_PRE`) after the lamp's.
+- **DSP**: the same room and resonators as the AICAflow splash
+  (`src/splash_dsp.c`), in a bigger hall, the combs on D3, A3 and D4. The
+  lamp's clank, the landing's gong and the glints go to the combs, and the
+  gongs and the air all to the room, so they ring on after the logo lands.
+
 ## Generated files
 
 The library builds from files committed in `generated/`:
 
 - `aicaflow_logo.h`, the strips;
-- `splash_assets.c` and `.h`, the bank and flow as C arrays.
+- `splash_assets.c` and `.h`, the bank and flow as C arrays;
+- `endjinn_splash_assets.c` and `.h`, the same for enDjinn's splash's sound.
 
 `make assets` makes them again. It needs `python3`, a host C compiler
 (`HOST_CC`, default `cc`) and the AICAforge sources (`make dependencies` in
@@ -214,11 +262,13 @@ strokes left of `LOGO_MARK_RIGHT`, is flattened for its own close-up:
 `LOGO_MARK_MAX_PX_PER_UNIT` must cover `SPLASH_MARK_MAX_ZOOM`. "flow", the
 strokes right of `LOGO_WORD_LEFT`, fades in by itself.
 
-To hear the generated flow on its own through the host renderer, with a
+To hear the generated flows on their own through the host renderer, with a
 plain room instead of the resonators:
 
 ```sh
 make -C driver/host afx_render
 driver/host/afx_render -s 5 --room 22936,11464,320 \
     driver/splash/build/host/splash.afb driver/splash/build/host/splash.afx splash.wav
+driver/host/afx_render -s 6.5 --room 22936,11464,320 \
+    driver/splash/build/host/endjinn.afb driver/splash/build/host/endjinn.afx endjinn.wav
 ```

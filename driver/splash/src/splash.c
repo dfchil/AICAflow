@@ -262,7 +262,7 @@ int afx_splash_begin(const afx_splash_options_t *options) {
   s.active = true;
   int result = AFX_OK;
   if (options->sound) {
-    result = splash_audio_load();
+    result = splash_audio_load(&splash_aicaflow_sound);
     if (result != AFX_OK) {
       splash_audio_unload();
     }
