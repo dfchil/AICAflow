@@ -400,6 +400,11 @@ the commit history.
 
 ### Fixed
 
+- `afx_init()` after another sound driver banged. The driver before had left
+  DSP outputs 0 and 1 on, with DC in their EFREG (0x7fef) and the master
+  volume at 0; `spu_disable()` turned the volume up with the DC still on the
+  outputs, and the outputs were turned off only after that. All sixteen DSP
+  outputs are now turned off first; the CD inputs stay as set.
 - A stream that found the sound DMA channel taken by another stream's batch
   tried again only at its own next call. A program that feeds two streams one
   after the other each frame calls the second while the first one's transfer

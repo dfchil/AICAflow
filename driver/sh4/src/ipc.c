@@ -213,11 +213,15 @@ bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *
 }
 static void stop_driver(void) {
     host_irq_stop();
+    /* Every DSP output off, before spu_disable() turns the master volume up:
+     * a program before may have left them on, and DC in EFREG (seen: 0x7fef
+     * on outputs 0 and 1 after another driver, master volume 0). Cut after the
+     * volume came up, that DC was a bang. The CD inputs (EXTS) stay as set. */
+    for (uint32_t output = 0; output < 16; ++output)
+        g2_write_32(0xa0702000u + output * 4u, 0);
     spu_disable();
     /* ARM reset does not stop DSP. Remove memory accesses and drain the DSP
      * pipeline before its former ring can become firmware or asset memory. */
-    g2_write_32(0xa0702000u, 0);
-    g2_write_32(0xa0702004u, 0);
     for (uint32_t step = 0; step < 128; ++step)
         g2_write_32(0xa0703408u + step * 16u, 2);
     thd_sleep(2);
