@@ -400,6 +400,15 @@ the commit history.
 
 ### Fixed
 
+- `afx_init()` and `afx_shutdown()` leave the sound chip silent and the DSP
+  stopped. A program that quit with its DSP scene on left the outputs open
+  and DC in EFREG (0x7fef); the next program's KOS `spu_init()` turned the
+  master volume up over it, a bang, then noise while it cleared the ring.
+  `afx_init()` itself did the same after such a program: `spu_disable()`
+  turned the volume up before the outputs were turned off. All sixteen DSP
+  outputs are now turned off first, and the DSP's program, coefficients,
+  addresses, TEMP, MEMS and EFREG are cleared and its ring set to 0, as the
+  firmware does at boot. The CD inputs stay as set.
 - A stream that found the sound DMA channel taken by another stream's batch
   tried again only at its own next call. A program that feeds two streams one
   after the other each frame calls the second while the first one's transfer

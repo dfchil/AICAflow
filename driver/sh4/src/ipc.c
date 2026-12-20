@@ -211,16 +211,32 @@ bool read_observed(uint32_t index, uint32_t *last_epoch, afx_instance_status_t *
     *last_epoch = first;
     return true;
 }
+/* Leaves the sound chip silent and the DSP stopped, at afx_init() whatever
+ * the program before left, and at afx_shutdown() for the program after: KOS's
+ * spu_init() at its start turns the master volume up and clears the sound RAM
+ * but leaves the DSP running. A DSP left on, its outputs open and DC in EFREG
+ * (seen: 0x0f1f/0x0f0f and 0x7fef after a program that quit without
+ * afx_shutdown()), was a bang there, and noise while its ring was cleared. */
 static void stop_driver(void) {
     host_irq_stop();
+    /* Every DSP output off first, before spu_disable() turns the master
+     * volume up. The CD inputs (EXTS) stay as set. */
+    for (uint32_t output = 0; output < 16; ++output)
+        g2_write_32(0xa0702000u + output * 4u, 0);
     spu_disable();
     /* ARM reset does not stop DSP. Remove memory accesses and drain the DSP
      * pipeline before its former ring can become firmware or asset memory. */
-    g2_write_32(0xa0702000u, 0);
-    g2_write_32(0xa0702004u, 0);
     for (uint32_t step = 0; step < 128; ++step)
         g2_write_32(0xa0703408u + step * 16u, 2);
     thd_sleep(2);
+    /* Then nothing of the program stays, as the firmware's dsp_disable()
+     * leaves it: coefficients, addresses and program, TEMP, MEMS, EFREG, and
+     * the ring at 0. */
+    for (uint32_t word = 0; word < 0x300u; ++word) g2_write_32(0xa0703000u + word * 4u, 0);
+    for (uint32_t word = 0; word < 256u; ++word) g2_write_32(0xa0704000u + word * 4u, 0);
+    for (uint32_t word = 0; word < 64u; ++word) g2_write_32(0xa0704400u + word * 4u, 0);
+    for (uint32_t word = 0; word < 16u; ++word) g2_write_32(0xa0704580u + word * 4u, 0);
+    g2_write_32(0xa0702804u, 0);
 }
 int afx_init(const void *firmware, uint32_t size) {
     afx_firmware_info_t info;
