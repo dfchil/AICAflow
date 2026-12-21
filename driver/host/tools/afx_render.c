@@ -2,14 +2,20 @@
  * the real firmware and SH4 library on the software AICA.
  *
  *   afx_render [-s seconds] [-g gain] [-f firmware.drv] [--room feedback,damping,wet_q8]
- *              [--coef index=value]... [bank.afb]... flow.afx|song.afm out.wav
+ *              [--coef index=value]... [--swap seconds:out_slot:in_slot]...
+ *              [bank.afb]... flow.afx|song.afm out.wav
  *
  * The banks are those the flow plays from, one file for each of its bank
  * slots (up to AFX_MAX_FLOW_BANKS), in any order: each fills the slot whose
  * identity it carries. A flow without samples takes none.
  *
  * --room installs afx_dsp_program_room() as the DSP scene; --coef then
- * overrides its coefficients, as a program tuning a preset would. */
+ * overrides its coefficients, as a program tuning a preset would.
+ *
+ * --swap plays a song whose banks take turns in the same AICA RAM: in_slot's
+ * bank is not loaded at the start, and at seconds the renderer empties
+ * out_slot (afx_flow_bank_unbind), releases its bank, loads in_slot's bank
+ * file and fills in_slot with it (afx_flow_bank_bind). */
 #include <aicaflow/bank.h>
 #include <aicaflow/codec.h>
 #include <aicaflow/dsp.h>
@@ -63,6 +69,9 @@ int main(int argc, char **argv) {
     bool room = false;
     int room_feedback = 0, room_damping = 0, room_wet = 0;
     int coef_index[64], coef_value[64], coefs = 0;
+    struct { double at; unsigned out, in; bool done; } swaps[4];
+    int swap_count = 0;
+    bool tail = false; /* --tail: render on past the flow's end, to -s seconds */
     int arg = 1;
     for (; arg < argc && argv[arg][0] == '-'; ++arg) {
         if (!strcmp(argv[arg], "-s") && arg + 1 < argc) seconds = atof(argv[++arg]);
@@ -70,6 +79,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[arg], "-f") && arg + 1 < argc) firmware_path = argv[++arg];
         else if (!strcmp(argv[arg], "--room") && arg + 1 < argc &&
                  sscanf(argv[++arg], "%d,%d,%d", &room_feedback, &room_damping, &room_wet) == 3) room = true;
+        else if (!strcmp(argv[arg], "--tail")) tail = true;
+        else if (!strcmp(argv[arg], "--swap") && arg + 1 < argc && swap_count < 4 &&
+                 sscanf(argv[++arg], "%lf:%u:%u", &swaps[swap_count].at, &swaps[swap_count].out,
+                        &swaps[swap_count].in) == 3) swaps[swap_count++].done = false;
         else if (!strcmp(argv[arg], "--coef") && arg + 1 < argc && coefs < 64 &&
                  sscanf(argv[++arg], "%d=%d", &coef_index[coefs], &coef_value[coefs]) == 2) ++coefs;
         else { fprintf(stderr, "afx_render: bad option %s\n", argv[arg]); return 2; }
@@ -105,19 +118,37 @@ int main(int argc, char **argv) {
     afx_bank_t loaded[AFX_MAX_FLOW_BANKS] = {0};
     const afx_bank_t *banks[AFX_MAX_FLOW_BANKS] = {0};
     bool used[AFX_MAX_FLOW_BANKS] = {0};
+    uint32_t file_low[AFX_MAX_FLOW_BANKS], file_high[AFX_MAX_FLOW_BANKS];
+    int late_file[AFX_MAX_FLOW_BANKS]; /* A swapped-in slot's bank file, loaded at its swap. */
+    /* With swaps, the shared banks load after the flow and are bound to it:
+     * the bank swapped out is then last in AICA RAM, and its room joins the
+     * free space after it for a bigger bank to come in. */
+    int bind_file[AFX_MAX_FLOW_BANKS];
     for (int i = 0; i < files; ++i) {
-        result = afx_bank_load_file(&loaded[i], argv[arg + i]);
-        if (result) { fprintf(stderr, "afx_render: cannot load %s (%d)\n", argv[arg + i], result); return 1; }
+        uint32_t bytes;
+        uint8_t *head = read_file(argv[arg + i], &bytes);
+        if (!head || bytes < 16) { fprintf(stderr, "afx_render: cannot read %s\n", argv[arg + i]); return 1; }
+        file_low[i] = head[8] | head[9] << 8 | head[10] << 16 | (uint32_t)head[11] << 24;
+        file_high[i] = head[12] | head[13] << 8 | head[14] << 16 | (uint32_t)head[15] << 24;
+        free(head);
     }
     uint32_t slots = afx_file_bank_count(flow_data, &flow_header);
     for (uint32_t slot = 0; slot < slots; ++slot) {
         uint32_t low, high;
+        bool late = false;
+        for (int s = 0; s < swap_count; ++s) late |= swaps[s].in == slot;
+        late_file[slot] = -1; bind_file[slot] = -1;
         afx_file_bank_identity(flow_data, &flow_header, slot, &low, &high);
-        for (int i = 0; !banks[slot] && i < files; ++i)
-            if (!used[i] && loaded[i].id.low == low && loaded[i].id.high == high) {
+        for (int i = 0; late_file[slot] < 0 && !banks[slot] && i < files; ++i)
+            if (!used[i] && file_low[i] == low && file_high[i] == high) {
                 used[i] = true;
+                if (late) { late_file[slot] = i; break; }
+                if (swap_count && slot) { bind_file[slot] = i; break; }
+                result = afx_bank_load_file(&loaded[i], argv[arg + i]);
+                if (result) { fprintf(stderr, "afx_render: cannot load %s (%d)\n", argv[arg + i], result); return 1; }
                 banks[slot] = &loaded[i];
             }
+        if (!banks[slot] && (late_file[slot] >= 0 || bind_file[slot] >= 0)) continue;
         if (!banks[slot]) {
             fprintf(stderr, "afx_render: no bank file for slot %u, identity %08x%08x\n", slot, high, low);
             return 1;
@@ -133,6 +164,12 @@ int main(int argc, char **argv) {
     /* An AFM song plays as a flow does, through its instance. */
     result = song ? afx_song_load(banks, slots, flow_data, flow_size, &flow)
                   : afx_flow_upload(banks, slots, flow_data, flow_size, &flow);
+    for (uint32_t slot = 1; !result && slot < slots; ++slot) {
+        if (bind_file[slot] < 0) continue;
+        result = afx_bank_load_file(&loaded[bind_file[slot]], argv[arg + bind_file[slot]]);
+        if (!result) result = afx_flow_bank_bind(flow, slot, &loaded[bind_file[slot]]);
+        if (!result) banks[slot] = &loaded[bind_file[slot]];
+    }
     afx_set_end_callback(on_end, NULL);
     if (!result) result = afx_instance_activate(flow, &instance);
     if (!result && gain != 255) result = afx_instance_gain(instance, (uint8_t)gain);
@@ -145,8 +182,28 @@ int main(int argc, char **argv) {
     uint32_t rate = afx_host_audio_rate(), total = (uint32_t)(seconds * rate), frames = 0;
     int16_t buffer[2 * 1024];
     long peak = 0, clipped = 0;
-    while (frames < total && !ended) {
+    while (frames < total && (!ended || tail)) {
         uint32_t n = total - frames < 1024 ? total - frames : 1024;
+        for (int s = 0; s < swap_count; ++s) {
+            if (swaps[s].done || frames < swaps[s].at * rate) continue;
+            unsigned o = swaps[s].out, in = swaps[s].in;
+            swaps[s].done = true;
+            if (o >= slots || in >= slots || late_file[in] < 0 || !banks[o]) {
+                fprintf(stderr, "afx_render: bad --swap %u:%u\n", o, in); return 1;
+            }
+            uint32_t out_addr = afx_asset_addr(banks[o]->asset);
+            afx_bank_t *gone = (afx_bank_t *)banks[o];
+            result = afx_flow_bank_unbind(flow, o);
+            if (!result) result = afx_bank_release(gone);
+            banks[o] = NULL;
+            afx_bank_t *next = &loaded[late_file[in]];
+            if (!result) result = afx_bank_load_file(next, argv[arg + late_file[in]]);
+            if (!result) result = afx_flow_bank_bind(flow, in, next);
+            if (result) { fprintf(stderr, "afx_render: swap at %.2f s: %d\n", swaps[s].at, result); return 1; }
+            banks[in] = next;
+            printf("swap at %.2f s: slot %u (bank at 0x%06x) out, slot %u in at 0x%06x, %u bytes\n",
+                   (double)frames / rate, o, out_addr, in, afx_asset_addr(next->asset), next->bytes);
+        }
         afx_host_audio_render(buffer, n);
         for (uint32_t i = 0; i < 2 * n; ++i) {
             long v = labs((long)buffer[i]);

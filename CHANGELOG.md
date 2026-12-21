@@ -15,7 +15,9 @@ the commit history.
   in one slot's room: Zarathustra's Sunrise (2.5 MB of samples) as a 1.2 MB
   core and banks of 648 and 672 KB swapped at 64 s, on a console on
   21 December 2026: the second bank loaded in 134 ms (G2 DMA) and the sound
-  stayed within 1 dB of the emulator. Checked on the host
+  stayed within 1 dB of the emulator. `afx_render --swap seconds:out:in`
+  plays it on the host, bit for bit the same as the song unsplit, and
+  `--tail` renders on past the flow's end. Checked on the host
   (`driver/tests/test_bank.c`, `test_protocol.c`, `test_arm7.py`).
 - `afx_stream_write_lent()` and `afx_stream_lending()`: a stream write whose
   G2 DMA reads whole 32-byte blocks from the caller's aligned buffers, with
