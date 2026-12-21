@@ -78,13 +78,17 @@ int flow_upload(const afx_bank_t *const banks[], uint32_t count, const void *dat
 #endif
     relocations_at = header.relocations_offset;
     relocation_count = header.relocation_count;
-    /* A zero bank identity is valid only for a no-sample flow, with no banks. */
-    if (count != afx_file_bank_count(data, &header) || (count && !banks)) return -AFX_BAD_SAMPLE;
+    /* A zero bank identity is valid only for a no-sample flow, with no banks.
+     * A slot past 0 may start empty, a null bank, for afx_flow_bank_bind(). */
+    if (count != afx_file_bank_count(data, &header) || (count && (!banks || !banks[0]))) return -AFX_BAD_SAMPLE;
+    uint32_t ids[AFX_MAX_FLOW_BANKS][2] = {{0}}, need[AFX_MAX_FLOW_BANKS] = {0};
     for (uint32_t slot = 0; slot < count; ++slot) {
         const afx_bank_t *bank = banks[slot];
         uint32_t low, high;
         afx_file_bank_identity(data, &header, slot, &low, &high);
-        if (!bank || !bank->asset || bank->id.low != low || bank->id.high != high)
+        ids[slot][0] = low; ids[slot][1] = high;
+        if (!bank) continue;
+        if (!bank->asset || bank->id.low != low || bank->id.high != high)
             return -AFX_BAD_SAMPLE;
         if (!resolve_asset(bank->asset, &bank_index[slot]) ||
             !g_assets[bank_index[slot]].sample_bank || g_assets[bank_index[slot]].uploading ||
@@ -101,7 +105,13 @@ int flow_upload(const afx_bank_t *const banks[], uint32_t count, const void *dat
         uint32_t offset = (header.flags & AFX_FLAG_BANKS) ? address & AFX_BANK_SLOT_OFFSET_MASK : address;
         uint16_t control;
         if (pair != setups_at + i * AFX_SETUP_BYTES || !bytes || slot >= count ||
-            offset > banks[slot]->bytes || bytes > banks[slot]->bytes - offset) goto failed;
+            (banks[slot] && (offset > banks[slot]->bytes || bytes > banks[slot]->bytes - offset)))
+            goto failed;
+        /* What any bank bound to this slot later must hold. */
+        if (header.flags & AFX_FLAG_BANKS) {
+            if (bytes > AFX_BANK_SLOT_OFFSET_MASK + 1u - offset) goto failed;
+            if (offset + bytes > need[slot]) need[slot] = offset + bytes;
+        }
         control = afx_read16(image + pair);
         if ((control & 0x400u) || (((uint32_t)(control & 0x7fu) << 16) |
             afx_read16(image + pair + 2u)) != address) goto failed;
@@ -135,13 +145,15 @@ int flow_upload(const afx_bank_t *const banks[], uint32_t count, const void *dat
     if (header.flags & AFX_FLAG_BANKS) {
         afx_asset_t extra[AFX_MAX_FLOW_BANKS - 1u] = {0};
         for (uint32_t slot = 1; slot < count; ++slot) {
+            if (!banks[slot]) continue; /* Empty: a zero entry, which the ARM7 skips. */
             extra[slot - 1u] = banks[slot]->asset;
             table[slot] = AFX_BANK_TABLE_ENTRY(g_assets[bank_index[slot]].addr, banks[slot]->bytes);
         }
-        if (!flow_banks_add(index, extra)) { result = -AFX_NO_HOST_RAM; goto failed; }
+        if (!flow_banks_add(index, extra, ids + 1, need + 1)) { result = -AFX_NO_HOST_RAM; goto failed; }
     }
     if (count) g_assets[index].bank = banks[0]->asset;
-    for (uint32_t slot = 0; slot < count; ++slot) ++g_assets[bank_index[slot]].references;
+    for (uint32_t slot = 0; slot < count; ++slot)
+        if (banks[slot]) ++g_assets[bank_index[slot]].references;
     /* Upload unchanged bytes from the caller; retain no SH-4 image. */
     result = afx_mem_upload(g_assets[index].addr, image, header.image_size);
     if (result) goto failed;
@@ -157,6 +169,52 @@ int flow_upload(const afx_bank_t *const banks[], uint32_t count, const void *dat
 failed:
     if (asset) discard_asset(asset);
     return result;
+}
+/* A live AFX_FLAG_BANKS flow's bank record for slot (1 and up, inside the
+ * file's count), and the AICA address of that slot's bank table entry. */
+static afx_flow_banks_t *flow_slot(afx_asset_t flow, uint32_t slot, uint32_t *entry_at) {
+    uint32_t index;
+    if (!resolve_asset(flow, &index) || !g_assets[index].live || !g_assets[index].flow ||
+        !(g_assets[index].flags & AFX_FLAG_BANKS) || !slot || slot >= AFX_MAX_FLOW_BANKS) return NULL;
+    for (uint32_t i = 0; i < g_flow_bank_count; ++i) {
+        if (g_flow_banks[i].flow != index) continue;
+        if (!g_flow_banks[i].ids[slot - 1u][0] && !g_flow_banks[i].ids[slot - 1u][1]) return NULL;
+        *entry_at = g_assets[index].addr + slot * 4u +
+            AFX_BANK_TABLE_OFFSET(g_assets[index].stream_offset + g_assets[index].stream_size);
+        return &g_flow_banks[i];
+    }
+    return NULL;
+}
+int afx_flow_bank_unbind(afx_asset_t flow, uint32_t slot) {
+    HOST_GUARD(-AFX_BUSY);
+    uint32_t entry_at, bank_index, zero = 0;
+    afx_flow_banks_t *record = flow_slot(flow, slot, &entry_at);
+    if (!record) return -AFX_INVALID_HANDLE;
+    afx_asset_t bank = record->banks[slot - 1u];
+    if (!bank) return AFX_OK;
+    /* First the ARM7's entry, which it reads at each NOTE, then the reference. */
+    upload_words(entry_at, &zero, sizeof(zero));
+    record->banks[slot - 1u] = AFX_ASSET_INVALID;
+    if (resolve_asset(bank, &bank_index)) asset_unreference(bank_index);
+    return AFX_OK;
+}
+int afx_flow_bank_bind(afx_asset_t flow, uint32_t slot, const afx_bank_t *bank) {
+    HOST_GUARD(-AFX_BUSY);
+    uint32_t entry_at, bank_index;
+    afx_flow_banks_t *record = flow_slot(flow, slot, &entry_at);
+    if (!record) return -AFX_INVALID_HANDLE;
+    if (record->banks[slot - 1u]) return -AFX_BUSY;
+    if (!bank || !bank->asset || bank->id.low != record->ids[slot - 1u][0] ||
+        bank->id.high != record->ids[slot - 1u][1] || bank->bytes < record->need[slot - 1u])
+        return -AFX_BAD_SAMPLE;
+    if (!resolve_asset(bank->asset, &bank_index) || !g_assets[bank_index].sample_bank ||
+        g_assets[bank_index].uploading || g_assets[bank_index].release_wanted) return -AFX_INVALID_HANDLE;
+    if (bank->bytes != g_assets[bank_index].size || (g_assets[bank_index].addr & 31u)) return -AFX_BAD_SAMPLE;
+    uint32_t entry = AFX_BANK_TABLE_ENTRY(g_assets[bank_index].addr, bank->bytes);
+    ++g_assets[bank_index].references;
+    record->banks[slot - 1u] = bank->asset;
+    upload_words(entry_at, &entry, sizeof(entry));
+    return AFX_OK;
 }
 int afx_flow_upload(const afx_bank_t *const banks[], uint32_t count, const void *data,
                     uint32_t size, afx_asset_t *out) {

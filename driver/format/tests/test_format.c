@@ -21,7 +21,7 @@ int main(void) {
     assert(sizeof(afx_checkpoint_channel_t) == 40);
     assert(AFX_TARGET_MAX_BANK_BYTES == 0x1fcec0);
     assert(AFX_EXECUTION_BUDGET_COMMANDS == 38 && AFX_EXECUTION_BUDGET_WRITES == 171);
-    assert(AFX_BAD_RELOCATION == 5 && AFX_BAD_FIRMWARE == 17 && AFX_TIMEOUT == 18);
+    assert(AFX_BAD_RELOCATION == 5 && AFX_BAD_FIRMWARE == 17 && AFX_TIMEOUT == 18 && AFX_EMPTY_SLOT == 19);
     assert(AFX_FILE_HEADER_BYTES == 80 && sizeof(afx_file_header_t) == 80);
     assert(AFX_BANK_HEADER_BYTES == 32 && AFX_SEEK_HEADER_BYTES == 32);
     assert(AFX_INDEX_HEADER_BYTES == 32 && AFX_INDEX_RECORD_BYTES == 16);

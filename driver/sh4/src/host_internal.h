@@ -62,10 +62,14 @@ typedef struct __attribute__((aligned(32))) {
 _Static_assert(sizeof(afx_asset_slot_t) == 96, "SH-4 asset bookkeeping size: 84 bytes on 32");
 #endif
 /* The banks of slots 1 and up of one AFX_FLAG_BANKS flow; slot 0 is the
- * asset's bank. Only such flows have a record, so asset slots keep their size. */
+ * asset's bank. Only such flows have a record, so asset slots keep their size.
+ * A slot's bank may change while the flow plays (afx_flow_bank_bind), so the
+ * record keeps what any bank there must be: its identity and size. */
 typedef struct {
     uint32_t flow; /* Index of the flow in g_assets. */
-    afx_asset_t banks[AFX_MAX_FLOW_BANKS - 1u]; /* Retained bank handles; invalid past the flow's count. */
+    afx_asset_t banks[AFX_MAX_FLOW_BANKS - 1u]; /* Retained bank handles; invalid while empty and past the flow's count. */
+    uint32_t ids[AFX_MAX_FLOW_BANKS - 1u][2]; /* The file's identity of each slot, low then high; zero past the count. */
+    uint32_t need[AFX_MAX_FLOW_BANKS - 1u]; /* Bytes the flow's samples reach in each slot's bank. */
 } afx_flow_banks_t;
 /* An instance slot's next handle generation. It wraps past 0 (no handle has
  * generation 0) instead of retiring the slot: games start millions of one-shots
@@ -189,7 +193,8 @@ int free_asset_slot(uint32_t index);
 /* Drops one reference, and frees an asset the program released once it has none. */
 void asset_unreference(uint32_t index);
 /* Records the banks of slots 1 and up of a flow; false without host RAM. */
-bool flow_banks_add(uint32_t flow, const afx_asset_t banks[AFX_MAX_FLOW_BANKS - 1u]);
+bool flow_banks_add(uint32_t flow, const afx_asset_t banks[AFX_MAX_FLOW_BANKS - 1u],
+                    const uint32_t ids[AFX_MAX_FLOW_BANKS - 1u][2], const uint32_t need[AFX_MAX_FLOW_BANKS - 1u]);
 /* The bank a flow plays from in a slot, or AFX_ASSET_INVALID. */
 afx_asset_t flow_bank(uint32_t flow, uint32_t slot);
 

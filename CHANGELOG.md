@@ -7,6 +7,16 @@ the commit history.
 
 ### Added
 
+- Bank slots that empty and fill again while their flow plays, firmware
+  ABI 17: `afx_flow_bank_unbind()` and `afx_flow_bank_bind()`, and
+  `afx_flow_upload()` with `NULL` for slots 1–3. A NOTE whose slot is empty
+  is skipped and the flow goes on (`AFX_EMPTY_SLOT`; ABI 16 ended the flow).
+  A song bigger than AICA RAM plays as a core bank and banks that take turns
+  in one slot's room: Zarathustra's Sunrise (2.5 MB of samples) as a 1.2 MB
+  core and banks of 648 and 672 KB swapped at 64 s, on a console on
+  21 December 2026: the second bank loaded in 134 ms (G2 DMA) and the sound
+  stayed within 1 dB of the emulator. Checked on the host
+  (`driver/tests/test_bank.c`, `test_protocol.c`, `test_arm7.py`).
 - `afx_stream_write_lent()` and `afx_stream_lending()`: a stream write whose
   G2 DMA reads whole 32-byte blocks from the caller's aligned buffers, with
   no copy into the stage; a part block, or data written while other data is

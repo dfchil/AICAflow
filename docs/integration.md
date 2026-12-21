@@ -151,6 +151,19 @@ sample in both. A scene transition should stop old instances and wait for their 
 go stale before freeing their flows/bank. Shared banks can stay resident across scene changes. The application
 controls residency; the driver has no automatic sample cache.
 
+A flow's slots 1–3 may also change while it plays, so a song whose samples do
+not fit AICA RAM at once can bring in its later instruments when the earlier
+ones are done. `afx_flow_upload()` takes `NULL` for any slot but 0;
+`afx_flow_bank_bind(flow, slot, bank)` fills an empty slot (the bank must have
+the identity the file names, and hold every byte the flow reads from that
+slot), and `afx_flow_bank_unbind(flow, slot)` empties one and drops the
+flow's reference. A note from an empty slot is not played and the flow goes
+on (`AFX_EMPTY_SLOT`, ABI 17). Voices that already play from a bank keep
+reading it, so free or overwrite a bank only after its last voice has ended;
+seeking needs every slot filled. Binding the first of two turn-taking banks
+after the flow is uploaded puts it last in AICA RAM, so the bank that follows
+it may be bigger: its room joins the free space after it.
+
 `afx_instance_patch()` addresses a **local channel**, not a physical AICA
 channel. Its mask and values are the existing register fields in ascending
 field order. Pitch, mix, envelope, pan/filter, LFO and DSP send can be changed

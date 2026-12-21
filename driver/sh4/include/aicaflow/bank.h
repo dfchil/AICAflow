@@ -47,9 +47,27 @@ int afx_bank_flow_upload(const afx_bank_t *bank, const void *data, uint32_t size
  * several banks: banks[i] fills bank slot i and must carry the identity the
  * file gives that slot, and count must be the file's afx_file_bank_count().
  * The flow retains every bank until it is freed. A single bank, or none, may
- * also go through this call. */
+ * also go through this call. banks[i] past slot 0 may be NULL: that slot
+ * starts empty, and afx_flow_bank_bind() fills it later. */
 int afx_flow_upload(const afx_bank_t *const banks[], uint32_t count, const void *data,
                     uint32_t size, afx_asset_t *out_flow);
+/* Empty and fill a bank slot (1 and up) of an AFX_FLAG_BANKS flow, also while
+ * it plays, so a song can change the samples it plays from as it goes on: one
+ * bank serves its first part, another its last, in the same AICA RAM.
+ *
+ * afx_flow_bank_unbind() empties slot: from then on the firmware (ABI 17)
+ * skips each NOTE that plays from it, and the flow gives up its reference, so
+ * a released bank is freed now. Voices already playing from the bank go on
+ * reading its memory: free or overwrite it only once they have ended.
+ * An empty slot is no error.
+ *
+ * afx_flow_bank_bind() fills an empty slot with bank, which must carry the
+ * identity the file gives the slot and hold every sample the flow plays from
+ * it; the flow retains it until it is unbound or the flow is freed. Its NOTEs
+ * play from the next one on; -AFX_BUSY while the slot holds a bank.
+ * A flow seeks only while every slot it plays from holds its bank. */
+int afx_flow_bank_unbind(afx_asset_t flow, uint32_t slot);
+int afx_flow_bank_bind(afx_asset_t flow, uint32_t slot, const afx_bank_t *bank);
 
 /* Attach an optional AFC seek index before activating flow. Normal playback
  * never needs it. A mismatched flow or bank identity is rejected. */

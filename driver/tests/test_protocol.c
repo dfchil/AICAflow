@@ -377,8 +377,9 @@ static void test_sample_addresses(void) {
     assert(control == 0x08 && low == 0x3f);
     control = 0x0040; low = 0x40;
     assert(resolve_sample_address(&context, &control, &low) == AFX_BAD_SAMPLE);
-    control = 0x0060; low = 0; /* Slot 3 is empty. */
-    assert(resolve_sample_address(&context, &control, &low) == AFX_BAD_SAMPLE);
+    control = 0x0060; low = 0; /* Slot 3 is empty: its NOTEs are skipped. */
+    assert(resolve_sample_address(&context, &control, &low) == AFX_EMPTY_SLOT);
+    assert(control == 0x0060 && low == 0);
     control = 0x0020; low = 0x100; /* Past slot 1's bank, inside slot 0's range. */
     assert(resolve_sample_address(&context, &control, &low) == AFX_BAD_SAMPLE);
     control = 0; low = 0x0fff; /* Slot 0 still comes from the context. */

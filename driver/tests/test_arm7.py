@@ -465,6 +465,23 @@ int main(void) {
     keyoffs = keyoff_writes;
     assert(write_note(fresh, &note) == AFX_OK && keyoff_writes == keyoffs);
     assert(registers[0][AFX_FIELD_ENV_AD] == 0x001f && registers[0][AFX_FIELD_DIRECT] == 0);
+    /* A NOTE from a bank slot the host has emptied is skipped: the flow goes
+     * on, and the voice is left as it was. */
+    {
+        uint8_t saved[AFX_BANK_TABLE_BYTES];
+        memcpy(saved, stream_bytes + 32, sizeof(saved));
+        memset(stream_bytes + 32, 0, sizeof(saved));
+        fresh->flags = AFX_FLAG_BANKS; fresh->end = STREAM_BASE + 32;
+        afx_write16(setup_bytes + 2 * AFX_FIELD_CONTROL, 0xc200 | (1u << (AFX_BANK_SLOT_SHIFT - 16)));
+        uint16_t before[AFX_FIELD_COUNT];
+        for (unsigned f = 0; f < AFX_FIELD_COUNT; ++f) before[f] = registers[0][f];
+        uint32_t offs = keyoff_writes, ons = keyon_writes;
+        assert(write_note(fresh, &note) == AFX_OK && keyoff_writes == offs && keyon_writes == ons);
+        for (unsigned f = 0; f < AFX_FIELD_COUNT; ++f) assert(registers[0][f] == before[f]);
+        afx_write16(setup_bytes + 2 * AFX_FIELD_CONTROL, 0xc200);
+        fresh->flags = 0; fresh->end = 0;
+        memcpy(stream_bytes + 32, saved, sizeof(saved));
+    }
     /* A sounding channel is patched as before, and nothing is held. */
     set.sequence = 8;
     patch(4, 0, &set);

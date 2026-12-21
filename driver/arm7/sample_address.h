@@ -26,7 +26,8 @@ static uint32_t bank_table_address(const volatile afx_runtime_slot_t *context) {
 
 /* Convert only the sample address bits; preserve format, loop and key flags.
  * Noise does not fetch bank memory. Call before writing any channel registers.
- * With AFX_FLAG_BANKS, the top two address bits select the bank slot. One
+ * With AFX_FLAG_BANKS, the top two address bits select the bank slot; a slot
+ * whose table entry is zero holds no bank now (AFX_EMPTY_SLOT). One
  * copy, not inlined into each voice path, keeps the firmware image small. */
 static __attribute__((noinline))
 afx_result_t resolve_sample_address(const volatile afx_runtime_slot_t *context,
@@ -39,6 +40,7 @@ afx_result_t resolve_sample_address(const volatile afx_runtime_slot_t *context,
     uint32_t slot = offset >> AFX_BANK_SLOT_SHIFT;
     if ((context->flags & AFX_FLAG_BANKS) && slot) {
         uint32_t entry = AFX_BANK_TABLE_READ(context, slot);
+        if (!entry) return AFX_EMPTY_SLOT;
         base = (entry & 0xffffu) << AFX_BANK_ADDRESS_UNIT_SHIFT;
         end = base + ((entry >> 16) << AFX_BANK_ADDRESS_UNIT_SHIFT);
         offset &= AFX_BANK_SLOT_OFFSET_MASK;

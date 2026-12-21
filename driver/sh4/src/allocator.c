@@ -346,12 +346,15 @@ void asset_unreference(uint32_t index) {
     if (!--g_assets[index].references && g_assets[index].release_wanted && g_assets[index].live)
         (void)free_asset_slot(index);
 }
-bool flow_banks_add(uint32_t flow, const afx_asset_t banks[AFX_MAX_FLOW_BANKS - 1u]) {
+bool flow_banks_add(uint32_t flow, const afx_asset_t banks[AFX_MAX_FLOW_BANKS - 1u],
+                    const uint32_t ids[AFX_MAX_FLOW_BANKS - 1u][2], const uint32_t need[AFX_MAX_FLOW_BANKS - 1u]) {
     if (!grow((void **)&g_flow_banks, &g_flow_bank_capacity, g_flow_bank_count + 1u,
               sizeof(*g_flow_banks))) return false;
     afx_flow_banks_t *record = &g_flow_banks[g_flow_bank_count++];
     record->flow = flow;
     memcpy(record->banks, banks, sizeof(record->banks));
+    memcpy(record->ids, ids, sizeof(record->ids));
+    memcpy(record->need, need, sizeof(record->need));
     return true;
 }
 afx_asset_t flow_bank(uint32_t flow, uint32_t slot) {
