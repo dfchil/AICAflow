@@ -1072,6 +1072,45 @@ static void test_flow_banks(void) {
     assert(!afx_asset_addr(core.asset) && !afx_asset_addr(scene.asset));
 }
 
+/* A slot past 0 may start empty and be filled, emptied and filled again
+ * while the flow lives: the ARM7's table entry follows, and so do the
+ * references, so a released bank goes with its unbinding. */
+static void test_flow_bank_swap(void) {
+    uint8_t core_data[96], scene_data[96], file[192];
+    afx_bank_t core = {0}, scene = {0};
+    bank_file(core_data, 0xc0de, 1);
+    bank_file(scene_data, 0x5ce7e, 2);
+    assert(afx_bank_load_memory(&core, core_data, sizeof(core_data)) == AFX_OK);
+    assert(afx_bank_load_memory(&scene, scene_data, sizeof(scene_data)) == AFX_OK);
+    const afx_bank_t *empty[] = {&core, NULL}, *none[] = {NULL, &scene};
+    afx_asset_t flow;
+    banked_flow(file, &core, &scene, 1, 0x20);
+    assert(afx_flow_upload(none, 2, file, sizeof(file), &flow) == -AFX_BAD_SAMPLE);
+    assert(afx_flow_upload(empty, 2, file, sizeof(file), &flow) == AFX_OK);
+    uint32_t scene_index = AFX_HANDLE_INDEX(scene.asset);
+    const uint8_t *table = ram + afx_asset_addr(flow) + 48;
+    assert(afx_read32(table + 4) == 0 && !g_assets[scene_index].references);
+    assert(flow_bank(AFX_HANDLE_INDEX(flow), 1) == AFX_ASSET_INVALID);
+    /* Only the slot's own identity, in a slot the file has, of a flow. */
+    assert(afx_flow_bank_bind(flow, 1, &core) == -AFX_BAD_SAMPLE);
+    assert(afx_flow_bank_bind(flow, 0, &scene) == -AFX_INVALID_HANDLE);
+    assert(afx_flow_bank_bind(flow, 2, &scene) == -AFX_INVALID_HANDLE);
+    assert(afx_flow_bank_bind(core.asset, 1, &scene) == -AFX_INVALID_HANDLE);
+    assert(afx_flow_bank_bind(flow, 1, &scene) == AFX_OK);
+    assert(afx_read32(table + 4) == AFX_BANK_TABLE_ENTRY(afx_asset_addr(scene.asset), 64));
+    assert(g_assets[scene_index].references == 1 && flow_bank(AFX_HANDLE_INDEX(flow), 1) == scene.asset);
+    assert(afx_flow_bank_bind(flow, 1, &scene) == -AFX_BUSY);
+    assert(afx_flow_bank_unbind(flow, 1) == AFX_OK);
+    assert(afx_read32(table + 4) == 0 && !g_assets[scene_index].references);
+    assert(afx_flow_bank_unbind(flow, 1) == AFX_OK && afx_flow_bank_unbind(flow, 3) == -AFX_INVALID_HANDLE);
+    /* A bank released while bound lives until it is unbound. */
+    assert(afx_flow_bank_bind(flow, 1, &scene) == AFX_OK);
+    assert(afx_asset_release(scene.asset) == AFX_OK && afx_asset_addr(scene.asset));
+    assert(afx_flow_bank_unbind(flow, 1) == AFX_OK && !afx_asset_addr(scene.asset));
+    assert(afx_asset_free(flow) == AFX_OK && !g_flow_bank_count);
+    assert(afx_asset_release(core.asset) == AFX_OK && !afx_asset_addr(core.asset));
+}
+
 static void test_dsp_allocations(void) {
     afx_dsp_program_t dsp;
     afx_mem_stats_t before, during, after;
@@ -1763,6 +1802,7 @@ int main(int argc, char **argv) {
     assert(afx_asset_free(flow) == AFX_OK);
     assert(afx_bank_release(&bank) == AFX_OK);
     test_flow_banks();
+    test_flow_bank_swap();
     test_scenes();
     test_songs();
     if (argc == 4) {

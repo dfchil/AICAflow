@@ -402,7 +402,10 @@ static afx_result_t write_note(const volatile afx_runtime_slot_t *context,
         (const uint8_t *)AICA_RAM(context->setups + event->setup * AFX_SETUP_BYTES), event->mask,
         event->values, afx_field_value_bytes(event->mask));
     if (result) return result;
-    return install_voice(context, physical, state, 1);
+    result = install_voice(context, physical, state, 1);
+    /* The host has emptied this note's bank slot to fill it again: the note
+     * is not played, and the flow goes on (ABI 17). */
+    return result == AFX_EMPTY_SLOT ? AFX_OK : result;
 }
 
 static afx_result_t write_patch(const volatile afx_runtime_slot_t *context,

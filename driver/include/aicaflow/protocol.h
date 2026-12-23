@@ -5,7 +5,9 @@
 #include <aicaflow/limits.h>
 #include <aicaflow/result.h>
 
-/* ABI 16: a command is as many words as it has to say, eight at most, and
+/* ABI 17: a NOTE whose bank slot the host has emptied (a zero bank table
+ * entry) is skipped, where an ABI 16 firmware ends the flow with an error;
+ * the host fills the slot again while the flow plays. ABI 16: a command is as many words as it has to say, eight at most, and
  * the host writes no more of the ring's entry: STOP, PAUSE and RECYCLE are
  * two, INSTANCE_GAIN and INSTANCE_TEMPO carry their value where the others
  * have a sequence, and a PATCH of one field is two words as well
@@ -27,7 +29,7 @@
  * bank-relative playback, compact state and allocated DSP rings.
  * Firmware/host must match.
  * Shared with the assembler and linker. All wire integers are LE. */
-#define AFX_ABI_VERSION 16
+#define AFX_ABI_VERSION 17
 #define AFX_FIRMWARE_MAGIC 0x32524641
 #define AFX_STATUS_MAGIC 0x32534641
 #define AFX_LAYOUT_ID 0x20261213
