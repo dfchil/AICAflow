@@ -1,0 +1,23 @@
+// Sunrise bass drum: layers v2/v4/v6, their two recorded strokes on keys 36/37/38 and 35/34/33 (tuned 0, +-8, +-15 cents), hits cut at 1.2 s (VSCO 2 CE, CC0)
+<control>
+default_path=../../sources/vsco/Percussion/
+<global> ampeg_attack=0.02 cutoff=1500 ampeg_release=3 ampeg_dynamic=1 volume=0
+<group>
+<region> sample=BDrumNewhit_v2_rr1_Sum.wav lokey=36 hikey=36 pitch_keycenter=36 lovel=0 hivel=50 volume=26 end=52919
+<region> sample=BDrumNewhit_v4_rr1_Sum.wav lokey=36 hikey=36 pitch_keycenter=36 lovel=51 hivel=90 volume=18 end=52919
+<region> sample=BDrumNewhit_v6_rr1_Sum.wav lokey=36 hikey=36 pitch_keycenter=36 lovel=91 hivel=127 volume=10 end=52919
+<region> sample=BDrumNewhit_v2_rr2_Sum.wav lokey=35 hikey=35 pitch_keycenter=35 lovel=0 hivel=50 volume=26 end=52919
+<region> sample=BDrumNewhit_v4_rr2_Sum.wav lokey=35 hikey=35 pitch_keycenter=35 lovel=51 hivel=90 volume=18 end=52919
+<region> sample=BDrumNewhit_v6_rr2_Sum.wav lokey=35 hikey=35 pitch_keycenter=35 lovel=91 hivel=127 volume=10 end=52919
+<region> sample=BDrumNewhit_v2_rr1_Sum.wav lokey=37 hikey=37 pitch_keycenter=37 lovel=0 hivel=50 volume=26 end=52919 tune=8
+<region> sample=BDrumNewhit_v2_rr1_Sum.wav lokey=38 hikey=38 pitch_keycenter=38 lovel=0 hivel=50 volume=26 end=52919 tune=15
+<region> sample=BDrumNewhit_v4_rr1_Sum.wav lokey=37 hikey=37 pitch_keycenter=37 lovel=51 hivel=90 volume=18 end=52919 tune=8
+<region> sample=BDrumNewhit_v4_rr1_Sum.wav lokey=38 hikey=38 pitch_keycenter=38 lovel=51 hivel=90 volume=18 end=52919 tune=15
+<region> sample=BDrumNewhit_v6_rr1_Sum.wav lokey=37 hikey=37 pitch_keycenter=37 lovel=91 hivel=127 volume=10 end=52919 tune=8
+<region> sample=BDrumNewhit_v6_rr1_Sum.wav lokey=38 hikey=38 pitch_keycenter=38 lovel=91 hivel=127 volume=10 end=52919 tune=15
+<region> sample=BDrumNewhit_v2_rr2_Sum.wav lokey=34 hikey=34 pitch_keycenter=34 lovel=0 hivel=50 volume=26 end=52919 tune=-8
+<region> sample=BDrumNewhit_v2_rr2_Sum.wav lokey=33 hikey=33 pitch_keycenter=33 lovel=0 hivel=50 volume=26 end=52919 tune=-15
+<region> sample=BDrumNewhit_v4_rr2_Sum.wav lokey=34 hikey=34 pitch_keycenter=34 lovel=51 hivel=90 volume=18 end=52919 tune=-8
+<region> sample=BDrumNewhit_v4_rr2_Sum.wav lokey=33 hikey=33 pitch_keycenter=33 lovel=51 hivel=90 volume=18 end=52919 tune=-15
+<region> sample=BDrumNewhit_v6_rr2_Sum.wav lokey=34 hikey=34 pitch_keycenter=34 lovel=91 hivel=127 volume=10 end=52919 tune=-8
+<region> sample=BDrumNewhit_v6_rr2_Sum.wav lokey=33 hikey=33 pitch_keycenter=33 lovel=91 hivel=127 volume=10 end=52919 tune=-15

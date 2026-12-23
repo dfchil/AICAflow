@@ -163,7 +163,8 @@ reading it, so free or overwrite a bank only after its last voice has ended;
 seeking needs every slot filled. Binding the first of two turn-taking banks
 after the flow is uploaded puts it last in AICA RAM, so the bank that follows
 it may be bigger: its room joins the free space after it. `afx_render
---swap seconds:out:in` plays such a swap in the emulator.
+--swap seconds:out:in` plays such a swap in the emulator; the
+[sunrise example](../examples/sunrise_player/README.md) does it on hardware.
 
 `afx_instance_patch()` addresses a **local channel**, not a physical AICA
 channel. Its mask and values are the existing register fields in ascending

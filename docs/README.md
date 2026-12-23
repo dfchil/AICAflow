@@ -46,6 +46,7 @@
 - [DSP effects player](../examples/dsp_effects_player/README.md) — preset audition.
 - [Dynamic SFX](../examples/dynamic_sfx/README.md) — live sound controls.
 - [Music player](../examples/music_player/README.md) — playlist, profiles and visualisation.
+- [Sunrise](../examples/sunrise_player/README.md) — a song that swaps sample banks while it plays.
 - [Player framework](../examples/player_framework/README.md) — shared example UI.
 - [Runtime tools](../tools/README.md) — tuner, sound test and asset validator.
 - [Sound test](soundtest.md) — the same script on the host and the console,

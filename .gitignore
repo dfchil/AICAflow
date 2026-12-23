@@ -42,3 +42,4 @@ tools/__pycache__/
 /driver/host/afx_render
 /driver/host/afx_soundtest
 *.dSYM/
+examples/sunrise_player/sources/

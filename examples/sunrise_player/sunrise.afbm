@@ -1,0 +1,31 @@
+# Sunrise: VSCO 2 Community Edition (CC0) and University of Iowa MIS samples
+source vtpt "instruments/iowa/sunrise-iowa-tpt.sfz" left
+source vhn "instruments/iowa/sunrise-iowa-horn-mf.sfz" left
+source vtbn "instruments/vsco/sunrise-soft-TromboneSus.sfz" left
+source vfl "instruments/vsco/sunrise-soft-FluteSusNV.sfz" left
+source vob "instruments/vsco/sunrise-soft-OboeSusNV.sfz" left
+source vcl "instruments/iowa/sunrise-iowa-cl.sfz" left
+source vbsn "instruments/vsco/sunrise-soft-BassoonSus.sfz" left
+source vvln "instruments/vsco/sunrise-soft-ViolinEnsSusVib.sfz" left
+source vvc "instruments/iowa/sunrise-iowa-vcva.sfz" left
+source vcb "instruments/vsco/sunrise-soft-ContrabassTrem.sfz" left
+source vtimp "instruments/vsco/sunrise-timp.sfz" left
+source vorg "instruments/vsco/sunrise-organ.sfz" left
+source vbd "instruments/vsco/sunrise-bd.sfz" left
+source vperc "instruments/vsco/sunrise-perc.sfz" left
+map * 0 56 vtpt 0 0 pcm8 rate=32000 loop=auto loop_ms=1200 layers=1 gain_bias=667
+map * 0 60 vhn 0 0 pcm8 rate=22050 loop=auto loop_ms=1200 layers=1 gain_bias=170
+map * 0 57 vtbn 0 0 pcm8 rate=22050 loop=auto loop_ms=1200 layers=1 gain_bias=-1767
+map * 0 73 vfl 0 0 auto rate=22050 loop=auto loop_ms=800 layers=1 gain_bias=174
+map * 0 68 vob 0 0 auto rate=22050 loop=auto loop_ms=800 layers=1 gain_bias=-465
+map * 0 71 vcl 0 0 adpcm rate=22050 loop=auto loop_ms=1200 layers=1 gain_bias=740
+map * 0 70 vbsn 0 0 adpcm rate=16000 loop=auto loop_ms=3000 layers=1 gain_bias=353
+map * 0 48 vvln 0 0 adpcm rate=44100 loop=auto loop_ms=2000 layers=1 midi_channel=7 gain_bias=-987
+map * 0 48 vvc 0 0 adpcm rate=22050 loop=auto loop_ms=1500 layers=1 midi_channel=8 gain_bias=1223
+map * 0 44 vcb 0 0 adpcm rate=16000 loop=auto loop_ms=4000 layers=1 gain_bias=-473
+map * 0 47 vtimp 0 0 auto rate=22050 layers=1 gain_bias=-2270
+map * 0 19 vorg 0 0 adpcm rate=16000 loop=auto loop_ms=2000 layers=1 gain_bias=-162
+map * 0 116 vbd 0 0 auto rate=16000 layers=1 gain_bias=-1080
+map * 0 0 vperc 0 0 auto rate=16000 layers=1 midi_channel=9 gain_bias=-1515
+trim
+song sunrise build/sunrise.mid
