@@ -1,0 +1,48 @@
+# Iowa MIS takes used by instruments/*.sfz: output, source, first frame, last frame (excluded)
+# The trumpet and the ff horn are whole files: one recorded note each.
+tpt-ff/Trumpet.novib.ff.A4.wav Trumpet.novib.ff.A4.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.A5.wav Trumpet.novib.ff.A5.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.C4.wav Trumpet.novib.ff.C4.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.C5.wav Trumpet.novib.ff.C5.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.C6.wav Trumpet.novib.ff.C6.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.D5.wav Trumpet.novib.ff.D5.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.E5.wav Trumpet.novib.ff.E5.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.F4.wav Trumpet.novib.ff.F4.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.G4.wav Trumpet.novib.ff.G4.stereo.aif 0 -
+tpt-ff/Trumpet.novib.ff.G5.wav Trumpet.novib.ff.G5.stereo.aif 0 -
+horn-ff/Horn.ff.F3.wav Horn.ff.F3.stereo.aif 0 -
+horn-ff/Horn.ff.Ab3.wav Horn.ff.Ab3.stereo.aif 0 -
+horn-ff/Horn.ff.B3.wav Horn.ff.B3.stereo.aif 0 -
+# Notes cut from chromatic runs; the 2012 viola is 96 kHz data in a 44.1 kHz file,
+# so its frames count at 96 kHz.
+cl-ff/BbClar.ff.Bb4.wav BbClar.ff.C4B4.aiff 2279088 2386692
+cl-ff/BbClar.ff.Bb5.wav BbClar.ff.C5B5.aiff 2294082 2391543
+cl-ff/BbClar.ff.C4.wav BbClar.ff.C4B4.aiff 86877 189630
+cl-ff/BbClar.ff.C5.wav BbClar.ff.C5B5.aiff 103194 204624
+cl-ff/BbClar.ff.D5.wav BbClar.ff.C5B5.aiff 539343 635481
+cl-ff/BbClar.ff.E5.wav BbClar.ff.C5B5.aiff 981225 1079127
+cl-ff/BbClar.ff.Eb4.wav BbClar.ff.C4B4.aiff 743526 850248
+cl-ff/BbClar.ff.F4.wav BbClar.ff.C4B4.aiff 1182762 1280664
+cl-ff/BbClar.ff.G4.wav BbClar.ff.C4B4.aiff 1614060 1721664
+cl-ff/BbClar.ff.G5.wav BbClar.ff.C5B5.aiff 1637433 1733571
+horn-mf/Horn.mf.Ab4.wav Horn.mf.C4B4.aiff 1001511 1114848
+horn-mf/Horn.mf.B4.wav Horn.mf.C4B4.aiff 1343727 1452654
+horn-mf/Horn.mf.D4.wav Horn.mf.C4B4.aiff 249606 387198
+horn-mf/Horn.mf.D5.wav Horn.mf.C5F5.aiff 216972 448497
+horn-mf/Horn.mf.F4.wav Horn.mf.C4B4.aiff 650034 781452
+horn-mf/Horn.mf.F5.wav Horn.mf.C5F5.aiff 557424 664146
+va-ff/Viola.ff.A4.wav Viola.arco.sulG.ff.C4B4.stereo.aif 7933440 8183040 rate=96000
+va-ff/Viola.ff.B4.wav Viola.arco.sulG.ff.C4B4.stereo.aif 9460800 9671040 rate=96000
+va-ff/Viola.ff.C4.wav Viola.arco.sulG.ff.C4B4.stereo.aif 52800 316800 rate=96000
+va-ff/Viola.ff.D4.wav Viola.arco.sulG.ff.C4B4.stereo.aif 1964160 2187840 rate=96000
+va-ff/Viola.ff.E4.wav Viola.arco.sulG.ff.C4B4.stereo.aif 3718080 3949440 rate=96000
+va-ff/Viola.ff.Eb4.wav Viola.arco.sulG.ff.C4B4.stereo.aif 2824320 3038400 rate=96000
+va-ff/Viola.ff.F4.wav Viola.arco.sulG.ff.C4B4.stereo.aif 4563840 4799040 rate=96000
+va-ff/Viola.ff.G4.wav Viola.arco.sulG.ff.C4B4.stereo.aif 6205440 6459840 rate=96000
+vc-ff/Cello.ff.A3.wav Cello.arco.ff.sulA.A3.stereo.aif 12789 228438
+vc-ff/Cello.ff.B3.wav Cello.arco.ff.sulA.B3.stereo.aif 6174 156555
+vc-ff/Cello.ff.C3.wav Cello.arco.ff.sulG.C3.stereo.aif 11466 203301
+vc-ff/Cello.ff.D3.wav Cello.arco.ff.sulD.D3.stereo.aif 12789 221823
+vc-ff/Cello.ff.F2.wav Cello.arco.ff.sulC.F2.stereo.aif 7497 151704
+vc-ff/Cello.ff.F3.wav Cello.arco.ff.sulD.F3.stereo.aif 3969 132300
+vc-ff/Cello.ff.G3.wav Cello.arco.ff.sulD.G3.stereo.aif 4851 179487

@@ -1,0 +1,15 @@
+// Sunrise crash, suspended cymbal, triangle (VSCO 2 CE, CC0)
+<control>
+default_path=../../sources/vsco/Percussion/
+<global> ampeg_attack=0.001 ampeg_release=3 ampeg_dynamic=1 volume=0
+<group>
+<region> sample=Triangle6-Hit_v1_rr1_Sum.wav lokey=81 hikey=81 pitch_keycenter=81 lovel=0 hivel=62 volume=21 end=66149
+<region> sample=Triangle6-Hit_v2_rr1_Sum.wav lokey=81 hikey=81 pitch_keycenter=81 lovel=63 hivel=127 volume=7 end=66149
+<region> sample=cymbal-crash1_pp_rr1.wav lokey=49 hikey=49 pitch_keycenter=49 lovel=0 hivel=30 volume=25 end=88199
+<region> sample=susCymb1-hitstick_pp_rr1.wav lokey=59 hikey=59 pitch_keycenter=59 lovel=0 hivel=30 volume=25 end=88199
+<region> sample=cymbal-crash1_mp_rr1.wav lokey=49 hikey=49 pitch_keycenter=49 lovel=31 hivel=62 volume=18 end=88199
+<region> sample=susCymb1-hitstick_mp_rr1.wav lokey=59 hikey=59 pitch_keycenter=59 lovel=31 hivel=62 volume=18 end=88199
+<region> sample=cymbal-crash1_mf_rr1.wav lokey=49 hikey=49 pitch_keycenter=49 lovel=63 hivel=94 volume=11 end=88199
+<region> sample=susCymb1-hitstick_f_rr1.wav lokey=59 hikey=59 pitch_keycenter=59 lovel=63 hivel=94 volume=11 end=88199
+<region> sample=cymbal-crash1_ff_rr1.wav lokey=49 hikey=49 pitch_keycenter=49 lovel=95 hivel=127 volume=4 end=88199
+<region> sample=susCymb1-hitstick_fff_rr1.wav lokey=59 hikey=59 pitch_keycenter=59 lovel=95 hivel=127 volume=4 end=88199

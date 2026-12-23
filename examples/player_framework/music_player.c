@@ -19,6 +19,10 @@
 #include <stdio.h>
 #include <string.h>
 #include "songs.h"
+#ifdef PLAYER_SWAP
+#include <stdlib.h>
+#include <arch/timer.h>
+#endif
 
 /* KOS ISO9660 streams aligned reads. Its asynchronous sub-32-byte tail
  * can stall in Flycast; finish the aligned body, then seek to stop that
@@ -323,6 +327,71 @@ static int bank_load_step(void) {
     return AFX_OK;
 }
 #endif
+#ifdef PLAYER_SWAP
+/* A song in two parts (AICAflow bank slots): slot 1's bank A serves the first,
+ * slot 2's bank B the rest, in the same AICA RAM. B waits in SH-4 RAM, and at
+ * swap_ms the player empties slot 1, frees A, loads B and fills slot 2. */
+static afx_bank_t swap_a, swap_b;
+static uint8_t *swap_b_data;
+static uint32_t swap_b_size, swap_ms;
+static bool swapped;
+static uint8_t *read_asset(const char *name, uint32_t *size) {
+    FILE *file=open_asset(name);
+    long length=-1;
+    if (!file || fseek(file,0,SEEK_END) || (length=ftell(file))<=0 || fseek(file,0,SEEK_SET)) {
+        if (file) fclose(file);
+        return NULL;
+    }
+    uint8_t *data=memalign(32,(size_t)length);
+    if (data && (asset_read(data,(size_t)length,file)!=(size_t)length || ferror(file))) { free(data); data=NULL; }
+    fclose(file);
+    *size=(uint32_t)length;
+    return data;
+}
+static void swap_unload(void) {
+    if (swap_a.asset) (void)afx_bank_release(&swap_a);
+    if (swap_b.asset) (void)afx_bank_release(&swap_b);
+    free(swap_b_data);
+    swap_b_data=NULL; swap_b_size=0; swapped=false;
+}
+static int swap_load(void) {
+    uint32_t size;
+    uint8_t *text=read_asset(PLAYER_SWAP ".swp",&size), *a=NULL;
+    char line[32]={0};
+    if (!text) return -AFX_BAD_FORMAT;
+    memcpy(line,text,size<sizeof(line)-1 ? size : sizeof(line)-1);
+    free(text);
+    swap_ms=(uint32_t)strtoul(line,NULL,10);
+    a=read_asset(PLAYER_SWAP ".a.afb",&size);
+    int r=a ? afx_bank_load_memory(&swap_a,a,size) : -AFX_BAD_FORMAT;
+    free(a);
+    if (!r) swap_b_data=read_asset(PLAYER_SWAP ".b.afb",&swap_b_size);
+    if (!r && !swap_b_data) r=-AFX_BAD_FORMAT;
+    printf("PLAYER SWAP LOADED r=%d swap_ms=%lu A=%lu bytes at 0x%06lx, B=%lu bytes waiting\n",r,(unsigned long)swap_ms,
+           (unsigned long)swap_a.bytes,(unsigned long)afx_asset_addr(swap_a.asset),(unsigned long)swap_b_size);
+    return r;
+}
+static int swap_banks(void) {
+    uint32_t a_addr=afx_asset_addr(swap_a.asset);
+    uint64_t t0=timer_us_gettime64();
+    int r=afx_flow_bank_unbind(asset,1);
+    if (!r) r=afx_bank_release(&swap_a);
+    uint64_t t1=timer_us_gettime64();
+    if (!r) r=afx_bank_load_memory(&swap_b,swap_b_data,swap_b_size);
+    uint64_t t2=timer_us_gettime64();
+    if (!r) r=afx_flow_bank_bind(asset,2,&swap_b);
+    uint64_t t3=timer_us_gettime64();
+    swapped=true;
+    free(swap_b_data); swap_b_data=NULL;
+    afx_mem_stats_t m={0};
+    (void)afx_mem_stats(&m);
+    printf("PLAYER SWAP at %lu ms: r=%d unbind+free %lu us, load B %lu us, bind %lu us; A was 0x%06lx, B at 0x%06lx; "
+           "AICA free %lu largest %lu\n",(unsigned long)playback_ms(),r,(unsigned long)(t1-t0),(unsigned long)(t2-t1),
+           (unsigned long)(t3-t2),(unsigned long)a_addr,(unsigned long)afx_asset_addr(swap_b.asset),
+           (unsigned long)m.free_bytes,(unsigned long)m.largest_free_block);
+    return r;
+}
+#endif
 static int bank_control_load(const char *name, afx_asset_t *out) {
     FILE *file=open_asset(name);
     if (!file || fseek(file,0,SEEK_END)) { if (file) fclose(file); return -AFX_BAD_BOUNDS; }
@@ -336,7 +405,16 @@ static int bank_control_load(const char *name, afx_asset_t *out) {
         result=afx_flow_duration(data,(uint32_t)length,&ticks,&rate_num,&rate_den);
         if (!result) {
             authored_duration_ms=(uint32_t)(ticks*1000u*rate_den/rate_num);
+#ifdef PLAYER_SWAP
+            /* A loads and binds after the flow so it is last in AICA RAM: its
+             * room and the free space after it take a bigger B. */
+            const afx_bank_t *banks[3]={&player_bank,NULL,NULL};
+            result=afx_flow_upload(banks,3,data,(uint32_t)length,out);
+            if (!result) result=swap_load();
+            if (!result) result=afx_flow_bank_bind(*out,1,&swap_a);
+#else
             result=afx_bank_flow_upload(&player_bank,data,(uint32_t)length,out);
+#endif
         }
     }
     fclose(file); free(data);
@@ -432,6 +510,9 @@ static int unload(void) {
         if (r) return r;
     }
 #endif
+#ifdef PLAYER_SWAP
+    swap_unload();
+#endif
     if (room_cached) (void)afx_dsp_scene_disable();
     asset=0; loaded=-1; room_cached=false;
     free(visual_data); visual_data=visual=NULL; visual_frames=0;
@@ -496,7 +577,13 @@ static int room(const char *name) {
     (void)name;
     int r=PLAYER_ROOM_PROGRAM(&program);
 #endif
+#ifdef PLAYER_DSP_RBL
+    /* A program that needs less delay RAM takes a smaller ring and leaves
+       the rest of the arena to the bank. */
+    if (!r) r=afx_dsp_scene_program_ring(&program,sizeof(program),PLAYER_DSP_RBL(name));
+#else
     if (!r) r=afx_dsp_scene_program(&program,sizeof(program));
+#endif
     if (!r) room_cached=true;
     return r;
 #else
@@ -619,6 +706,10 @@ static int finish_song_load(void) {
 
 static int seek(int seconds) {
     if (playing<0) return 0;
+#ifdef PLAYER_SWAP
+    (void)seconds;
+    return 0; /* The banks change on the way: no seeking in this test. */
+#endif
     int64_t target=(int64_t)(paused ? paused_ms : playback_ms())+seconds*1000;
     if (target<0) target=0;
     if (target>=duration_ms) {
@@ -668,7 +759,11 @@ static int toggle(void) {
     return r;
 }
 #ifdef PLAYER_FRAME_TEST
+#ifdef PLAYER_FRAME_TEST_HEADER
+#include PLAYER_FRAME_TEST_HEADER
+#else
 #include "../music_player/tests/frame_test.h"
+#endif
 #endif
 int main(void) {
     enj_state_init_defaults();
@@ -742,9 +837,20 @@ static void update(void *unused) {
     if (!r && pending>=0 && !bank_loader.file) r=finish_song_load();
     if (!r && visual_file) load_visual_chunk();
     if (r) { stop(); snprintf(message,sizeof(message),"Playback/control error (%d). Press A to retry.",r); }
+#ifdef PLAYER_SWAP
+    if (!r && playing>=0 && !paused && !swapped && swap_b_data && playback_ms()>=swap_ms) {
+        r=swap_banks();
+        if (r) snprintf(message,sizeof(message),"Bank swap failed (%d)",r);
+        r=0;
+    }
+#endif
     if (playing>=0) {
         afx_instance_status_t s;
-        if (!afx_instance_status(instance,&s) && (s.state==AFX_DONE || s.state==AFX_ERROR)) {
+        int st=afx_instance_status(instance,&s);
+        /* AICAflow recycles an ended instance soon after DONE; a frame
+           that misses DONE sees only the stale handle. */
+        if (st==-AFX_STALE_GENERATION) { s.state=AFX_DONE; st=0; }
+        if (!st && (s.state==AFX_DONE || s.state==AFX_ERROR)) {
             r=finish(s.state);
             if (r) { stop(); snprintf(message,sizeof(message),"Could not load next song (%d). Press A to retry.",r); }
         }
