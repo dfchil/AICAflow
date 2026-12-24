@@ -19,6 +19,11 @@ E8 = Q // 2
 T8 = BAR // 12  # timpani triplet eighths
 
 
+def db(vel, gain):
+    """A velocity moved by gain dB (40 log10 v/127, as AICAforge plays it)."""
+    return vel * 10 ** (gain / 40)
+
+
 def at(bar, tick=0):
     """Tick of a 1-based bar number plus an offset inside it."""
     return (bar - 1) * BAR + tick
@@ -91,8 +96,42 @@ C5, D5, Eb5, E5, F5, G5, Ab5, A5, B5 = 72, 74, 75, 76, 77, 79, 80, 81, 83
 C6, D6, Eb6, E6, F6, G6, A6, B6 = 84, 86, 87, 88, 89, 91, 93, 95
 C7 = 96
 
+# ------------------------------------------------- tempo: Sehr breit, immer breiter
+# The pacing follows a 1973 Berlin recording: when its trumpet notes, tutti
+# hits, timpani triplets and climbing tune start, measured from the audio.
+# (beat from the start, seconds); constant tempo between two marks.
+MARKS = [
+    (0, 0.0),                                  # bar 1, the low C
+    (16, 15.9), (18, 18.8), (20, 21.1),        # first call: C, G, high C
+    (23.75, 25.1), (28, 30.85),                # its hit; bar 8, timpani
+    (32, 35.75), (34, 38.75), (36, 41.25),     # second call
+    (39.75, 45.1), (44, 50.85),                # its hit; bar 12, timpani
+    (48, 55.45), (50, 57.65), (52, 60.25),     # third call
+    (55.75, 64.4), (60, 69.75),                # its hit; bar 16, the climb
+    (63, 73.65), (64, 75.15), (65, 76.65), (67.5, 80.05),
+    (68, 80.95), (70, 83.95), (71, 85.65),     # bar 18, its A minor and G
+    (72, 87.85), (80, 99.45),                  # bars 19-20, full organ; bar 21
+]
+
+
+def seconds(tick):
+    """Time of a tick under MARKS (the last tempo goes on past the last mark)."""
+    beat = tick / Q
+    for (b0, s0), (b1, s1) in zip(MARKS, MARKS[1:]):
+        if beat <= b1 or (b1, s1) == MARKS[-1]:
+            return s0 + (beat - b0) * (s1 - s0) / (b1 - b0)
+
+
+def ticks(sec):
+    """The tick at a time, the inverse of seconds()."""
+    for (b0, s0), (b1, s1) in zip(MARKS, MARKS[1:]):
+        if sec <= s1 or (b1, s1) == MARKS[-1]:
+            return round((b0 + (sec - s0) * (b1 - b0) / (s1 - s0)) * Q)
+
+
 # ---------------------------------------------------------------- sections
 tpt = Track("Trumpets (C)", 0, 56, 110, 70)
+tpt_far = Track("Trumpets (C), first call", 14, 56, 110, 70)  # darker
 hn = Track("Horns", 1, 60, 105, 50)
 tbn = Track("Trombones + tuba", 2, 57, 100, 78)
 fl = Track("Flutes", 3, 73, 90, 58)
@@ -122,10 +161,15 @@ VOICE["C6"] = dict(VOICE["C"], low=[C3, A3, C4, E4], vln=[E4, A4, C5, E5],
 SECTIONS = dict(tpt=tpt, hn=hn, tbn=tbn, fl=fl, ob=ob, cl=cl, bsn=bsn, vln=vln, low=low)
 
 
+# The trumpets' bank level suits their calls; in the tutti they sit this
+# many dB lower.
+TPT_TUTTI = -9
+
+
 def tutti(tick, length, chord, vel, skip=()):
     for name, keys in VOICE[chord].items():
         if name not in skip:
-            SECTIONS[name].chord(tick, length, keys, vel)
+            SECTIONS[name].chord(tick, length, keys, db(vel, TPT_TUTTI) if name == "tpt" else vel)
 
 
 def swell(start, mid_val, end_val, length=BAR, names=SECTIONS):
@@ -137,18 +181,22 @@ def swell(start, mid_val, end_val, length=BAR, names=SECTIONS):
 
 # ------------------------------------------------- bars 1-4: the low C
 DRONE_END = at(15)
-org.chord(0, DRONE_END, [C1, C2], 70)              # pedal, p
+org.chord(0, DRONE_END, [C1, C2], 59)              # pedal, p
 cb.chord(0, DRONE_END, [C2], 60)                   # tremolo, pp
-bsn.note(0, DRONE_END, C2, 55)                     # contrabassoon
-org.ramp([(0, 80), (at(13), 80), (at(15), 110)])
-cb.ramp([(0, 70), (at(12), 70), (at(15), 115)])
+bsn.note(0, DRONE_END, C2, 40)                     # contrabassoon
+org.ramp([(0, 83), (at(13), 83), (at(15), 110)])
+cb.ramp([(0, 28), (at(12), 28), (at(15), 115)])
 
 # ------------------------------------------------- three trumpet calls
-CALLS = [(5, 72, "C", "Cm"), (9, 88, "Cm", "C"), (13, 104, "C6", "F")]
-for bar, vel, hit, hold in CALLS:
-    tpt.note(at(bar), 2 * Q, C4, vel)
-    tpt.note(at(bar, 2 * Q), 2 * Q, G4, vel + 4)
-    tpt.note(at(bar + 1), 15 * S16, C5, vel + 10)
+# Velocities of C, G and the high C: the first call grows out of pp, the
+# second and third are f.
+CALLS = [(5, (32, 45, 58), "C", "Cm"), (9, (99, 103, 110), "Cm", "C"),
+         (13, (117, 121, 127), "C6", "F")]
+for bar, (v_c, v_g, v_hi), hit, hold in CALLS:
+    call = tpt_far if bar == 5 else tpt
+    call.note(at(bar), 2 * Q, C4, v_c)
+    call.note(at(bar, 2 * Q), 2 * Q, G4, v_g)
+    call.note(at(bar + 1), 15 * S16, C5, v_hi)
     hit_at = at(bar + 1, 15 * S16)
     skip = () if bar >= 9 else ("fl",)             # flutes join at the second call
     tutti(hit_at, S16, hit, 112, skip)
@@ -162,11 +210,11 @@ for bar, vel, hit, hold in CALLS:
 
 # Trumpets 3/4 hold the C under the first two chords.
 for bar in (6, 10):
-    tpt.chord(at(bar), 15 * S16, [C4], 70)
+    tpt.chord(at(bar), 15 * S16, [C4], db(70, TPT_TUTTI))
 
 # ------------------------------------------------- timpani and cymbals
-# Strokes per quarter in a roll; each stroke is an AICA voice that rings for
-# its release, so the roll rate sets the voice count.
+# Strokes per quarter in a cymbal roll; each stroke is an AICA voice that rings
+# for its release, so the roll rate sets the voice count.
 ROLL = 8
 
 
@@ -177,25 +225,44 @@ def roll(track, key, start, length, v0, v1, step=None):
         track.note(start + i * step, step, key, v0 + (v1 - v0) * i / max(1, n - 1))
 
 
+# Timpani rolls keep their speed in seconds, however broad the tempo: two
+# sticks, each on its own recording of the stroke (keys 74 and 72 of the
+# timpani, both sounding C3), never quite even in time or strength.
+TIMP_ROLL_RATE = 12.0                                   # strokes per second
+TIMP_ROLL_KEYS = (74, 72)
+timp_rng = random.Random(1905)
+
+
+def timp_roll(start, length, v0, v1):
+    s0, s1 = seconds(start), seconds(start + length)
+    n = int((s1 - s0) * TIMP_ROLL_RATE)
+    for i in range(n):
+        jitter = timp_rng.uniform(-0.012, 0.012) if i else 0
+        v = v0 + (v1 - v0) * i / max(1, n - 1)
+        v *= (1.04 if i % 2 == 0 else 0.96) * timp_rng.uniform(0.92, 1.08)
+        t = s0 + i / TIMP_ROLL_RATE + jitter
+        timp.note(ticks(t), max(1, ticks(t + 0.08) - ticks(t)), TIMP_ROLL_KEYS[i % 2], v)
+
+
 def triplets(bar, v0, v1):
     for i in range(12):
         timp.note(at(bar, i * T8), T8, C3 if i % 2 == 0 else G2, v0 + (v1 - v0) * i / 11)
 
 
 for bar in (7, 11):
-    roll(timp, C3, at(bar, 2 * Q), 2 * Q, 40, 85)
+    timp_roll(at(bar, 2 * Q), 2 * Q, 40, 85)
     triplets(bar + 1, 100, 118)
     timp.note(at(bar + 2), E8, C3, 127)
-roll(timp, C3, at(15, 2 * Q), 2 * Q, 40, 90)
+timp_roll(at(15, 2 * Q), 2 * Q, 40, 90)
 timp.note(at(16), E8, C3, 127)
-roll(timp, C3, at(16, 2 * Q), 2 * Q, 45, 95)
+timp_roll(at(16, 2 * Q), 2 * Q, 45, 95)
 timp.note(at(17), E8, C3, 110)
 timp.note(at(17, 3 * Q), E8, C3, 95)
 timp.note(at(17, 3 * Q + E8), E8, G2, 105)
 timp.note(at(18), Q, G2, 110)
 timp.note(at(18, 2 * Q), Q, C3, 115)
 timp.note(at(18, 3 * Q), Q, G2, 120)
-roll(timp, C3, at(19), 2 * BAR, 124, 110)
+timp_roll(at(19), 2 * BAR, db(124, -9), db(110, -9))
 timp.note(at(21), E8, C3, 127)
 
 CRASH, RIDE, TRIANGLE = 49, 59, 81
@@ -224,11 +291,11 @@ def bass_drum(start, end, v0, v1):
 
 bass_drum(0, at(12), 24, 26)
 bass_drum(at(12), at(19), 28, 62)                  # poco a poco cresc.
-bass_drum(at(19), at(21), 105, 80)
+bass_drum(at(19), at(21), db(105, -3), db(80, -3))
 bd.note(at(21), E8, BD_KEYS[0], 120)
 for bar, vel in ((7, 50), (11, 52), (15, 58), (17, 80)):
     perc.note(at(bar), Q, CRASH, vel)
-perc.note(at(19), BAR, CRASH, 124)
+perc.note(at(19), BAR, CRASH, db(124, -3))
 roll(perc, RIDE, at(19), 2 * BAR, 70, 55)
 roll(perc, TRIANGLE, at(19), 2 * BAR, 85, 70)
 perc.note(at(21), E8, TRIANGLE, 110)
@@ -250,12 +317,12 @@ CLIMB = [
     (at(18, 3 * Q), Q, (B6, G6, D6)),
 ]
 for i, (t, n, (a, b, c)) in enumerate(CLIMB):
-    v = 96 + 24 * i / (len(CLIMB) - 1)             # f, cresc.
+    v = 121 + 6 * i / (len(CLIMB) - 1)             # f, cresc.
     vln.chord(t, n, [a, b], v)
     fl.chord(t, n, [a, b] if t >= at(17) else [a], v - 6)
     ob.chord(t, n, [b - 12, c - 12], v - 6)
     cl.chord(t, n, [a - 12, c - 12], v - 8)
-    tpt.chord(t, n, [a - 12, b - 12], v)
+    tpt.chord(t, n, [a - 12, b - 12], db(v, TPT_TUTTI + 4))
     hn.chord(t, n, [b - 12, c - 12, a - 24], v - 4)
     low.chord(t, n, [a - 24, c - 24], v - 4)
 
@@ -286,27 +353,29 @@ org.chord(at(15), BAR + 2 * Q, [F1, F2], 100)          # pedal, f
 FINAL = dict(tpt=[C5, E5, G5, C6], hn=[G3, C4, E4, G4, C5], tbn=[C2, C3, G3, C4, E4],
              fl=[E6, G6, C7], ob=[E5, G5, C6], cl=[G4, C5, E5],
              bsn=[C2, C3, G3], vln=[C6, E6, G6, C7], low=[C3, G3, C4, E4, G4])
+FINAL_VEL, LAST_VEL = 88, 94
+FINAL_EXPR = 0.6                                  # -4.4 dB, held under the organ
 for name, keys in FINAL.items():
-    SECTIONS[name].chord(at(19), 2 * BAR, keys, 124)
-    SECTIONS[name].chord(at(21), E8, keys, 127)
-    SECTIONS[name].ramp([(at(19), 127), (at(20, 2 * Q), 100), (at(21), 127)])
-cb.chord(at(19), 2 * BAR, [C1, C2], 124)
-cb.chord(at(21), E8, [C1, C2], 127)
+    g = TPT_TUTTI if name == "tpt" else 0
+    SECTIONS[name].chord(at(19), 2 * BAR, keys, db(FINAL_VEL, g))
+    SECTIONS[name].chord(at(21), E8, keys, db(LAST_VEL, g))
+    SECTIONS[name].ramp([(at(19), 127 * FINAL_EXPR), (at(20, 2 * Q), 100 * FINAL_EXPR), (at(21), 127 * FINAL_EXPR)])
+cb.chord(at(19), 2 * BAR, [C1, C2], FINAL_VEL)
+cb.chord(at(21), E8, [C1, C2], LAST_VEL)
 ORGAN = [C1, C2, C3, E3, G3, C4, E4, G4, C5, E5, G5]   # volles Werk
-org.cc(at(19), 11, 127)
-org.chord(at(19), 2 * BAR + E8, ORGAN, 127)
+org.cc(at(19), 11, 100)
+# The organ holds the last chord on alone (fermata) after the orchestra stops.
+ORGAN_HOLD = 2.3 * Q                                    # about 3.3 s at the final tempo
+org.chord(at(19), 2 * BAR + int(ORGAN_HOLD), ORGAN, 127)
 
-# ------------------------------------------------- tempo: Sehr breit, immer breiter
 cond = Track("Sunrise (Strauss, Op. 30, bars 1-21)")
 cond.meta(0, 0x58, bytes([4, 2, 24, 8]))
-TEMPO = [(at(1), 60), (at(17), 56), (at(17, 2 * Q), 53), (at(18), 50),
-         (at(18, 2 * Q), 48), (at(19), 46)]
-for t, bpm in TEMPO:
-    cond.meta(t, 0x51, (60_000_000 // bpm).to_bytes(3, "big"))
-END = at(22, 2 * Q)                                     # let the hall ring
+for (b0, s0), (b1, s1) in zip(MARKS, MARKS[1:]):
+    cond.meta(int(b0 * Q), 0x51, round((s1 - s0) / (b1 - b0) * 1e6).to_bytes(3, "big"))
+END = at(21) + int(ORGAN_HOLD) + 3 * Q                  # let the hall ring
 cond.meta(END, 0x06, b"end")
 
-tracks = [cond, tpt, hn, tbn, fl, ob, cl, bsn, vln, low, perc, cb, timp, org, bd]
+tracks = [cond, tpt, tpt_far, hn, tbn, fl, ob, cl, bsn, vln, low, perc, cb, timp, org, bd]
 header = b"MThd" + struct.pack(">IHHH", 6, 1, len(tracks), TPQ)
 with open(sys.argv[1], "wb") as f:
     f.write(header + b"".join(t.chunk() for t in tracks))
