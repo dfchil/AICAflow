@@ -571,6 +571,43 @@ static void test_stop_held_back(afx_asset_t flow) {
     maps_empty();
 }
 
+static void test_stops_held_back_in_any_slot(afx_asset_t flow) {
+    /* A STOP held back for a higher slot goes when a lower slot is stopped,
+     * and each STOP is queued once (issue #72). */
+    afx_instance_t low, high;
+    assert(afx_instance_activate(flow, &low) == AFX_OK);
+    assert(afx_instance_activate(flow, &high) == AFX_OK);
+    uint32_t low_index = AFX_HANDLE_INDEX(low), high_index = AFX_HANDLE_INDEX(high);
+    assert(low_index < high_index);
+    observed(low_index, low, AFX_RUNNING, g_instances[low_index].status.sequence, AFX_OK);
+    observed(high_index, high, AFX_RUNNING, g_instances[high_index].status.sequence, AFX_OK);
+    irq_run_worker();
+    drain_queue();
+    while (afx_instance_gain(high, 1) == AFX_OK) {}
+    assert(afx_instance_stop(high) == AFX_OK && g_endings_held == 1);
+    drain_queue(); /* The ARM7 empties the ring; gains report nothing. */
+    uint32_t head = queue_head();
+    assert(afx_instance_stop(low) == AFX_OK && !g_endings_held);
+    assert(queue_head() == head + 2u);
+    queued_cmd_t first = queued(head), second = queued(head + 1u);
+    assert(first.opcode == AFX_CMD_STOP && first.reference == high);
+    assert(second.opcode == AFX_CMD_STOP && second.reference == low);
+    assert(g_available_channels == UINT64_MAX);
+    /* Asking again queues nothing more. */
+    assert(afx_instance_stop(high) == AFX_OK && queue_head() == head + 2u);
+    /* high ending by itself leaves the count alone. */
+    drain_queue();
+    observed(high_index, high, AFX_DONE, first.sequence, AFX_OK);
+    irq_run_worker();
+    recycle(high_index);
+    observed(low_index, low, AFX_DONE, second.sequence, AFX_OK);
+    irq_run_worker();
+    recycle(low_index);
+    assert(!g_endings_held);
+    drain_queue();
+    maps_empty();
+}
+
 static void test_replace(afx_asset_t flow) {
     /* A flow that needs every channel replaces one that holds them all. */
     afx_asset_slot_t *asset = &g_assets[AFX_HANDLE_INDEX(flow)];
@@ -1784,6 +1821,7 @@ int main(int argc, char **argv) {
     test_generation_wraps(flow);
     test_stop_behind_activate(flow);
     test_stop_held_back(flow);
+    test_stops_held_back_in_any_slot(flow);
     test_replace(flow);
     test_enqueue_tail_cache(flow);
     test_command_words(flow);
