@@ -275,10 +275,15 @@ static int lifecycle(afx_instance_t instance, uint32_t opcode) {
     if (slot->ending == opcode) return AFX_OK;
     uint8_t previous = slot->ending;
     bool previous_queued = slot->ending_queued;
-    slot->ending = (uint8_t)opcode;
-    if (previous && !previous_queued) return AFX_OK; /* Held back already; it goes as this. */
-    slot->ending_queued = false;
+    if (previous && !previous_queued) { /* Held back already; it goes as this. */
+        slot->ending = (uint8_t)opcode;
+        return AFX_OK;
+    }
+    /* Those held back first, while this slot is not marked: endings_send()
+     * counts down only the ones g_endings_held counts. */
     if (g_endings_held) endings_send();
+    slot->ending = (uint8_t)opcode;
+    slot->ending_queued = false;
     int result = send_ending(index);
     if (result == -AFX_IPC_FULL) {
         ++g_endings_held; /* Sent with the next event, or before the next command. */
