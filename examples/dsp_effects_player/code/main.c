@@ -208,7 +208,7 @@ static void render(void *unused) {
     text(26, "Y Wet/Dry     START+A+B+X+Y Exit");
 }
 
-int main(void) {
+int main(int, char **) {
     enj_state_init_defaults();
     if (enj_state_startup()) return 1;
     int result = afx_init(firmware, sizeof(firmware));

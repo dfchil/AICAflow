@@ -87,7 +87,7 @@ static uint16_t direct_register(uint32_t physical) {
     return (uint16_t)g2_read_32(0xa0700000u + physical * AFX_AICA_CHANNEL_REG_STRIDE + AFX_FIELD_DIRECT * 4u);
 }
 
-int main(void) {
+int main(int, char **) {
     afx_file_header_t header = {0};
     (void)afx_file_validate_layout(flow_file, sizeof(flow_file), &header);
     int result = afx_init(firmware, sizeof(firmware));

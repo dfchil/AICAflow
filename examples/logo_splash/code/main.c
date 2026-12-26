@@ -12,7 +12,7 @@ alignas(32) static const unsigned char firmware[] = {
 #embed "../../../firmware/aicaflow.drv"
 };
 
-int main(void) {
+int main(int, char **) {
   /* Without AICAflow the splash still plays, silently. */
   const int init = afx_init(firmware, sizeof(firmware));
   afx_splash_options_t options = AFX_SPLASH_DEFAULTS;

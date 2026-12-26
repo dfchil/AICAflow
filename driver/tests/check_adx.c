@@ -53,7 +53,7 @@ static void same(const char *what, uint32_t round, const void *a, const void *b,
     if (++failures <= 8) printf("AFX_ADX FAIL %s, round %lu\n", what, (unsigned long)round);
 }
 
-int main(void) {
+int main(int, char **) {
     static const int16_t coefficients[][2] = {{7334, -3283}, {7400, -3342}, {6569, -2634}, {0, 0}};
 
     for (uint32_t round = 0; round < ROUNDS; ++round) {

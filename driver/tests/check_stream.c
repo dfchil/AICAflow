@@ -122,7 +122,7 @@ static int play(uint32_t format, uint32_t channels, uint32_t rate) {
     return failures;
 }
 
-int main(void) {
+int main(int, char **) {
     int result = afx_init(firmware, sizeof(firmware));
     if (result) {
         printf("AFX_STREAM FAIL init=%d\n", result);

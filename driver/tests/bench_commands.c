@@ -166,7 +166,7 @@ static void sq(uint32_t command, const uint32_t *words, uint32_t count, uint32_t
     if (!held) sq_unlock();
 }
 
-int main(void) {
+int main(int, char **) {
     unsigned failures = 0;
     uint64_t total[WAYS] = {0};
     int result = afx_init(firmware, sizeof(firmware));

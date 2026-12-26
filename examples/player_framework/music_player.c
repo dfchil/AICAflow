@@ -765,7 +765,7 @@ static int toggle(void) {
 #include "../music_player/tests/frame_test.h"
 #endif
 #endif
-int main(void) {
+int main(int, char **) {
     enj_state_init_defaults();
     if (enj_state_startup()) return 1;
     enj_qfont_color_set(230,230,230);

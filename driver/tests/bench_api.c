@@ -33,7 +33,7 @@ static void on_end(afx_instance_t instance, const afx_instance_status_t *status,
     ++ended;
 }
 
-int main(void) {
+int main(int, char **) {
     int result = afx_init(firmware, sizeof(firmware));
     afx_bank_t bank = {0};
     afx_asset_t flow = 0;

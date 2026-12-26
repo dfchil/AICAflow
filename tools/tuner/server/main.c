@@ -556,7 +556,7 @@ static void serve_client(int fd, tuner_state_t *state) {
     if (!error) (void)handle(fd, state, header, payload);
     free(payload);
 }
-int main(void) {
+int main(int, char **) {
     if (console_init()) return 1;
     if (afx_init(firmware, sizeof(firmware))) { trace("TUNER AFX init failed"); return 1; }
     int server = socket(AF_INET, SOCK_STREAM, 0);
