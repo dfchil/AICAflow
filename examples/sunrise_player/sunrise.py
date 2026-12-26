@@ -181,7 +181,11 @@ def swell(start, mid_val, end_val, length=BAR, names=SECTIONS):
 
 # ------------------------------------------------- bars 1-4: the low C
 DRONE_END = at(15)
-org.chord(0, DRONE_END, [C1, C2], 59)              # pedal, p
+# The two pedal pipes start and stop apart, so their loops do not line up.
+PEDAL_LAG = ticks(0.37)                            # C2 speaks 0.37 s after C1
+PEDAL_EARLY = DRONE_END - ticks(seconds(DRONE_END) - 0.2)  # and stops 0.2 s before
+org.note(0, DRONE_END, C1, 59)                     # pedal, p
+org.note(PEDAL_LAG, DRONE_END - PEDAL_EARLY - PEDAL_LAG, C2, 59)
 cb.chord(0, DRONE_END, [C2], 60)                   # tremolo, pp
 bsn.note(0, DRONE_END, C2, 40)                     # contrabassoon
 org.ramp([(0, 83), (at(13), 83), (at(15), 110)])

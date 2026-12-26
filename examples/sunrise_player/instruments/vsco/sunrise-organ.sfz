@@ -3,6 +3,9 @@
 default_path=../../sources/vsco/Keys/Organ/Loud/
 <global> ampeg_attack=0.001 ampeg_release=0.7 ampeg_dynamic=1 volume=0
 <group>
+// Drone C1 (soft) from the F#2 pipe 18 semitones down: its loop is not a multiple of C2s. 3 dB down: its fundamental is stronger.
+<region> sample=Rode_Pedal_07.wav lokey=24 hikey=35 pitch_keycenter=42 lovel=0 hivel=70 volume=0
+<region> sample=Rode_Pedal_01.wav lokey=24 hikey=35 pitch_keycenter=36 lovel=71 hivel=127 volume=3
 <region> sample=Rode_Pedal_01.wav lokey=36 hikey=37 pitch_keycenter=36 lovel=0 hivel=127 volume=3
 <region> sample=Rode_Pedal_04.wav lokey=38 hikey=40 pitch_keycenter=39 lovel=0 hivel=127 volume=3
 <region> sample=Rode_Pedal_07.wav lokey=41 hikey=43 pitch_keycenter=42 lovel=0 hivel=127 volume=3
