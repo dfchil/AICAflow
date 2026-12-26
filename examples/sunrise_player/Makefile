@@ -3,9 +3,9 @@ include ../../dependencies/enDjinn/base_link.mk
 # The swap: at SWAP_S seconds bank A (samples silent by then) leaves AICA RAM
 # and bank B (samples first played SWAP_GAP seconds later or after) takes its
 # place. The gap covers loading B: about 150 ms on hardware.
-SWAP_S := 64.05
+SWAP_S := 75.2
 SWAP_GAP := 0.4
-SWAP_MS := 64050
+SWAP_MS := 75200
 ROOM := room_large 208
 
 B := build

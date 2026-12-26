@@ -370,3 +370,13 @@ hivel=127
 volume=2
 
 
+
+// Roll strokes for C3 (sunrise.py plays C3 rolls on these keys): key 74 is the
+// first take, key 72 the second, so the two hands do not repeat one recording.
+// Both sound the pitch of key 48. A short release keeps a roll to a few voices;
+// the second take ends at 0.9 s, by when its stroke has died away.
+<group>
+<region> sample=Timpani3_Hit_v1_rr1_Sum.wav end=79379 lokey=74 hikey=74 pitch_keycenter=75 lovel=0 hivel=60 volume=23 ampeg_release=0.4
+<region> sample=Timpani3_Hit_v3_rr1_Sum.wav end=79379 lokey=74 hikey=74 pitch_keycenter=75 lovel=61 hivel=127 volume=10 ampeg_release=0.4
+<region> sample=Timpani3_Hit_v1_rr2_Sum.wav end=39690 lokey=72 hikey=72 pitch_keycenter=73 lovel=0 hivel=60 volume=23 ampeg_release=0.4
+<region> sample=Timpani3_Hit_v3_rr2_Sum.wav end=39690 lokey=72 hikey=72 pitch_keycenter=73 lovel=61 hivel=127 volume=10 ampeg_release=0.4
