@@ -78,7 +78,7 @@ static int play(const char *name, afx_asset_t song, uint32_t body, unsigned want
     return steady;
 }
 
-int main(void) {
+int main(int, char **) {
     afx_bank_t bank = {0};
     afx_asset_t song = 0, pooled = 0;
     afx_mem_stats_t base, now;

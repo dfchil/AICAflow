@@ -15,7 +15,7 @@ static const uint8_t firmware[] = {
 #embed "../../firmware/aicaflow.drv"
 };
 
-int main(void) {
+int main(int, char **) {
     const char *methods[] = {"pio", "dma", "sq", "sq64k"};
     unsigned failures = 0;
     const unsigned sizes[] = {4096, 65536, 542896, 1048576, 1928802};

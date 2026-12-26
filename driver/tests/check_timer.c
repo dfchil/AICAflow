@@ -6,7 +6,7 @@ static const uint8_t firmware[] = {
 #embed "../../firmware/aicaflow.drv"
 };
 
-int main(void) {
+int main(int, char **) {
     int result = afx_init(firmware, sizeof(firmware));
     if (result) {
         printf("AFX_TIMER FAIL init=%d\n", result);

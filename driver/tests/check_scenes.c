@@ -165,7 +165,7 @@ static uint32_t entry_addr(afx_scene_t s, uint32_t index) {
     return afx_scene_entry(s, index, &info) ? 0 : info.addr;
 }
 
-int main(void) {
+int main(int, char **) {
     afx_file_header_t header = {0};
     (void)afx_file_validate_layout(flow_file, sizeof(flow_file), &header);
     uint32_t note_tick = 0, address = 0, next_tick = 0;

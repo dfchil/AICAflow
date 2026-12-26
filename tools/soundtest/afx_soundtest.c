@@ -419,7 +419,7 @@ int main(int argc, char **argv) {
   return 0;
 }
 #else
-int main(void) {
+int main(int, char **) {
   snprintf(base, sizeof(base), "/pc/");
   int result = afx_init(firmware, sizeof(firmware));
   if (result) {

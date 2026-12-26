@@ -115,7 +115,7 @@ static int running(afx_instance_t instance) {
            status.result == AFX_OK;
 }
 
-int main(void) {
+int main(int, char **) {
     afx_file_header_t header = {0};
     (void)afx_file_validate_layout(flow_file, sizeof(flow_file), &header);
     uint32_t note_tick = 0, address = 0, next_tick = 0;

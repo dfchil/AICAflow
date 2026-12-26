@@ -141,7 +141,7 @@ static void cleanup(void) {
     afx_dsp_scene_disable();
 }
 
-int main(void) {
+int main(int, char **) {
     enj_state_init_defaults();
     if (enj_state_startup()) return 1;
     int result = afx_init(firmware, sizeof(firmware));
