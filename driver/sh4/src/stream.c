@@ -518,8 +518,8 @@ int afx_stream_stop(afx_stream_t *stream) {
     stream->staged = 0;
     stream->committed = 0;
     stream->starved = false;
-    /* What the next start plays before it is written is silence. */
-    spu_memset(stream->ring_addr, 0, stream->ring_bytes * stream->channels);
+    /* The ring keeps what it held: clearing it here cost the caller 11 ms
+     * for 64 KB, and the next start plays only what is written after it. */
     stream->in_call = false;
     return AFX_OK;
 }

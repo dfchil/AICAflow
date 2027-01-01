@@ -237,6 +237,16 @@ the commit history.
 
 ### Changed
 
+- `afx_stream_stop()` no longer clears the ring. It wrote the whole ring
+  with zeros over G2 before it returned: 11 ms of the caller's time for a
+  16384-frame PCM16 stereo ring (64 KB). After a stop, the part of the ring
+  that the next start reaches before it is written plays what the ring held
+  before, not silence; a stream that is written ahead of its playing, as
+  `afx_stream_start()` asks, never plays it. On a console on 1 January 2027,
+  a game's lesson that stops and starts a speech stream several times had
+  pictures of 11 ms in the stop, 13 ms at its start; without the clear
+  none of its pictures took more than 7 ms of CPU (15.7 ms before).
+
 - `afx_instance_rebuild()`, `afx_instance_seek()`, `afx_instance_seek_checkpoint()`
   and `afx_song_seek()` are in a source of their own, `driver/sh4/src/seek.c`,
   2 KB of SH-4 code. The library's archive holds it as before. A program
