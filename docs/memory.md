@@ -19,7 +19,7 @@ flowchart TB
     status["0x1fcec0–0x1fcf1f\nARM7 status"]
     observed["0x1fcf20–0x1fd71f\nARM7 → SH-4 observed instance state"]
     maps["0x1fd720–0x1fd85f\nfive 64-byte channel-map arenas"]
-    private["0x1fd860–0x1fedf3\nARM7 private runtime state"]
+    private["0x1fd860–0x1feebb\nARM7 private runtime state"]
     stacks["0x1ff000–0x1ff5ff\nARM7 SVC/FIQ/IRQ/ABT/UND stacks"]
     clock["0x1ff7a0–0x1ff7bf\nshared timer/clock words"]
     queue["0x1ff7c0–0x1fffff\nSH-4 → ARM7 queue: 64 commands + header\nwith the ARM7 → SH-4 event ring"]
@@ -44,8 +44,8 @@ arena. A scene with a ring is allocated on a 2 KiB boundary. The SH-4 keeps
 about 40 bytes per entry for a loaded scene, plus its names.
 
 Fixed regions are adjacent, with the 32-byte-aligned command queue at the top
-of RAM. Status occupies 80 bytes. Private state currently occupies 5,392 bytes, which
-leaves 672 bytes below the stacks; the linker rejects growth that would overlap
+of RAM. Status occupies 80 bytes. Private state currently occupies 5,724 bytes, which
+leaves 324 bytes below the stacks; the linker rejects growth that would overlap
 them. The main stack starts on a multiple of its size.
 
 SH-4 retains a ring until ARM7 acknowledges DSP disable. An enable/disable

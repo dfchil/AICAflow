@@ -5,7 +5,9 @@
 #include <aicaflow/limits.h>
 #include <aicaflow/result.h>
 
-/* ABI 17: a NOTE whose bank slot the host has emptied (a zero bank table
+/* ABI 18: INSTANCE_GAIN's value carries a number of hardware ticks above the
+ * gain, and the firmware moves the gain there in a straight line over them
+ * (AFX_GAIN_RAMP_VALUE); an ABI 17 firmware requires the gain alone. ABI 17: a NOTE whose bank slot the host has emptied (a zero bank table
  * entry) is skipped, where an ABI 16 firmware ends the flow with an error;
  * the host fills the slot again while the flow plays. ABI 16: a command is as many words as it has to say, eight at most, and
  * the host writes no more of the ring's entry: STOP, PAUSE and RECYCLE are
@@ -29,7 +31,7 @@
  * bank-relative playback, compact state and allocated DSP rings.
  * Firmware/host must match.
  * Shared with the assembler and linker. All wire integers are LE. */
-#define AFX_ABI_VERSION 17
+#define AFX_ABI_VERSION 18
 #define AFX_FIRMWARE_MAGIC 0x32524641
 #define AFX_STATUS_MAGIC 0x32534641
 #define AFX_LAYOUT_ID 0x20261213
@@ -119,6 +121,9 @@ enum {
 #define AFX_KEYON_EXECUTE 0x8000u
 #define AFX_EXECUTOR_MAX_EVENTS_PER_PASS 32u
 #define AFX_EXECUTOR_MAX_COMMANDS_PER_PASS 8u
+#define AFX_MAX_GAIN_RAMPS 16u
+#define AFX_GAIN_RAMP_MAX_TICKS 0xffffu
+#define AFX_GAIN_RAMP_VALUE(gain, ticks) ((uint32_t)(gain) | (uint32_t)(ticks) << 8)
 enum { AFX_LANE_GAIN, AFX_LANE_MUTE, AFX_LANE_PAN, AFX_LANE_DSP_SEND, AFX_LANE_PITCH,
        AFX_LANE_MODIFIER_COUNT };
 enum { AFX_CAP_BOOTSTRAP = 1, AFX_CAP_LIFECYCLE = 2, AFX_CAP_PLAYBACK = 4, AFX_CAP_DSP = 8, AFX_CAP_DSP_HOST_INIT = 16 };
@@ -289,7 +294,11 @@ typedef struct {
     uint32_t ring_address; /* Allocated, 2 KiB-aligned AICA ring base; zero without a ring. */
     uint32_t ring_bytes; /* 0, 16, 32, 64 or 128 KiB; DISABLE requires both zero. */
 } afx_dsp_payload_t;
-/* INSTANCE_GAIN's value is the linear instance gain, 0=silent and 255=unity;
+/* INSTANCE_GAIN's value is the linear instance gain, 0=silent and 255=unity,
+ * in its low byte, and above it the hardware ticks the firmware takes to get
+ * there in a straight line from the gain the instance has then; zero ticks
+ * sets it at once. The firmware steps at most AFX_MAX_GAIN_RAMPS instances at
+ * a time, and the host sends no more than that;
  * INSTANCE_TEMPO's is the hardware ticks per authored tick in Q8.8,
  * 256=normal, 16 to 4096. */
 /* One command changes up to AFX_LANE_SPAN consecutive lane values. Mask bits

@@ -369,14 +369,47 @@ int afx_instance_patch(afx_instance_t instance, uint8_t local_channel,
     } while (mask && !result);
     return result;
 }
-int afx_instance_gain(afx_instance_t instance, uint8_t gain) {
+/* The ramps the firmware may still be stepping, as this side counts them: a
+ * bit per instance slot, and when each is over by this side's clock. A tick
+ * is a little under a millisecond, and the slack is for the time the command
+ * waits in the ring: the count is never below the firmware's. */
+#define GAIN_RAMP_SLACK_MS 32u
+uint64_t g_gain_ramps;
+static uint32_t g_gain_ramp_end_ms[AFX_MAX_FLOW_SLOTS];
+int afx_instance_gain_ramp(afx_instance_t instance, uint8_t gain, uint32_t ticks) {
     HOST_GUARD(-AFX_BUSY);
     uint32_t index;
     if (!resolve_instance(instance, &index)) return -AFX_STALE_GENERATION;
     if (g_instances[index].pending && g_instances[index].status.state != AFX_FREE)
         return -AFX_BUSY;
-    /* The gain is where other commands have a sequence: this reports nothing. */
-    return enqueue(AFX_CMD_INSTANCE_GAIN, instance, gain, 0, NULL, 0);
+    if (ticks > AFX_GAIN_RAMP_MAX_TICKS) return -AFX_BAD_COMMAND;
+    uint64_t bit = UINT64_C(1) << index;
+    uint32_t now = 0;
+    if (ticks) {
+        /* This instance's own ramp, if it has one, is the one replaced. */
+        now = (uint32_t)timer_ms_gettime64();
+        uint32_t others = 0;
+        for (uint64_t left = g_gain_ramps & ~bit; left; left &= left - 1u) {
+            uint32_t other = (uint32_t)__builtin_ctzll(left);
+            if ((int32_t)(g_gain_ramp_end_ms[other] - now) > 0) ++others;
+            else g_gain_ramps &= ~(UINT64_C(1) << other);
+        }
+        if (others >= AFX_MAX_GAIN_RAMPS) return -AFX_BUSY;
+    }
+    /* The gain and the ticks are where other commands have a sequence: this
+     * reports nothing. */
+    int result = enqueue(AFX_CMD_INSTANCE_GAIN, instance, AFX_GAIN_RAMP_VALUE(gain, ticks), 0, NULL, 0);
+    if (result) return result;
+    if (ticks) {
+        g_gain_ramps |= bit;
+        g_gain_ramp_end_ms[index] = now + ticks + GAIN_RAMP_SLACK_MS;
+    } else {
+        g_gain_ramps &= ~bit;
+    }
+    return AFX_OK;
+}
+int afx_instance_gain(afx_instance_t instance, uint8_t gain) {
+    return afx_instance_gain_ramp(instance, gain, 0);
 }
 int afx_instance_tempo(afx_instance_t instance, uint16_t scale_q8_8) {
     HOST_GUARD(-AFX_BUSY);

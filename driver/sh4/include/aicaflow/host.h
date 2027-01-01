@@ -177,6 +177,18 @@ int afx_instance_patch(afx_instance_t instance, uint8_t local_channel,
 /* Updates the effective gain for all current and future voices in one instance.
  * Gain is linear 0..255 and is composed with optional lane gain. */
 int afx_instance_gain(afx_instance_t instance, uint8_t gain);
+/* Moves the instance's gain to `gain` in a straight line over `ticks`
+ * hardware timer ticks (44 samples each, a little under a millisecond),
+ * starting from the gain it has when the ARM7 takes the command. The ARM7
+ * steps it on its own clock: the program says this once and sends nothing
+ * while it runs. Voices that start meanwhile start at the gain reached.
+ * Zero ticks sets the gain at once, as afx_instance_gain does. A later
+ * afx_instance_gain or ramp on the instance replaces one under way, and a
+ * ramp ends with its instance.
+ *   AFX_BAD_COMMAND  more than 65535 ticks.
+ *   AFX_BUSY         16 other instances are ramping (AFX_MAX_GAIN_RAMPS);
+ *                    it passes when one of them has arrived. */
+int afx_instance_gain_ramp(afx_instance_t instance, uint8_t gain, uint32_t ticks);
 /* Sets the speed of one whole flow. 256 is authored tempo; accepted range is
  * 16..4096 (1/16x..16x). ARM7 keeps fractional ticks across authored waits. */
 int afx_instance_tempo(afx_instance_t instance, uint16_t scale_q8_8);

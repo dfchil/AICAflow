@@ -89,7 +89,7 @@ generation prevents stale instance references from targeting a recycled slot.
 | REBUILD | afx_instance_rebuild, afx_instance_seek | Restore SH-4-reconstructed channel state and resume or seek. |
 | RECYCLE | (AICAflow's event thread) | Retire a completed or stopped slot for reuse; sent when an instance ends. |
 | PATCH | afx_instance_patch | Write selected complete AICA register words for one local channel. |
-| INSTANCE_GAIN | afx_instance_gain | Apply linear instance gain, 0–255. |
+| INSTANCE_GAIN | afx_instance_gain, afx_instance_gain_ramp | Apply linear instance gain, 0–255: at once, or in a straight line over a number of hardware ticks that the ARM7 steps by itself. |
 | INSTANCE_TEMPO | afx_instance_tempo | Set one whole-flow Q8.8 tempo scale. |
 | LANE_SET | afx_instance_lanes_set | Update persistent lane gain/mute/pan/DSP-send/pitch modifiers. |
 | DSP_ENABLE | afx_dsp_scene_program or afx_dsp_scene_program_ring | Install the one scene DSP program and optional delay ring. |
@@ -102,7 +102,8 @@ it is: `afx_activation_pack()` packs its fields into the payload's first 190
 bits, and `afx_activation_unpack()` reads them back (Activation below).
 
 INSTANCE_GAIN and INSTANCE_TEMPO report nothing, so they have no sequence:
-their second word is the gain, or the period in ticks per authored tick.
+their second word is the gain with a ramp's ticks above it
+(`AFX_GAIN_RAMP_VALUE`), or the period in ticks per authored tick.
 
 A PATCH has two forms. Of one field, with `AFX_PATCH_SINGLE` in the
 command's flags, it has no sequence either: its second word is the channel,
@@ -233,6 +234,18 @@ requires them zero. INSTANCE_GAIN, INSTANCE_TEMPO and a PATCH of one field
 carry their value in place of a sequence. A PATCH of more fields has its
 channel and mask in one word and carries ten values instead of eight. ABI 15
 and ABI 16 refuse each other at bootstrap.
+
+ABI 18 gives INSTANCE_GAIN a duration. Its value word is the gain in the low
+byte and a number of hardware ticks above it, up to 65,535 (about 65 s); zero
+ticks sets the gain at once, as before. With ticks, the ARM7 moves the
+instance's gain from what it is to the target in a straight line, one step a
+tick in its main loop, and writes the voices' levels when the whole gain
+changes. It holds `AFX_MAX_GAIN_RAMPS` (16) ramps, 12 bytes each, and does one
+division a ramp. A later INSTANCE_GAIN for the instance replaces its ramp from
+the gain reached; a ramp ends with its instance. The SH-4 counts the ramps it
+sent until their ticks and 32 ms are over and refuses a 17th with `AFX_BUSY`
+before it is sent; should the ARM7 still find every entry taken, it sets the
+gain at once. ABI 17 and ABI 18 refuse each other at bootstrap.
 
 ## Activation
 

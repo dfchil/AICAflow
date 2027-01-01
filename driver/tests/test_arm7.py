@@ -110,7 +110,8 @@ names = ("range", "asset_range", "clear_words", "dsp_returns", "dsp_disable", "d
          "image_word", "song_control", "song_executor", "sections_bytes", "song_enter",
          "stream_position", "state_word", "install_voice", "write_restore", "pool_take", "pool_give",
          "song_map", "song_unmap", "song_start", "tick_due", "schedule_wait", "record_lateness",
-         "complete", "song_next", "set_instance_gain", "set_lanes", "rebuild",
+         "gain_ramp_drop", "complete", "song_next", "apply_instance_gain", "gain_ramps_move", "divide",
+         "set_instance_gain", "set_lanes", "rebuild",
          "lifecycle", "write_note", "write_patch", "patch_fields", "patch", "execute", "service", "bank_table_valid")
 body = "\n".join(function(name) for name in names)
 # Keep production validation/installation intact; only translate staging pointers.
@@ -588,6 +589,89 @@ int main(void) {
     assert(!bank_table_valid(&banked));
     banked.image_size = 56; banked.image_base = STREAM_BASE + 2;
     assert(!bank_table_valid(&banked));
+    /* A gain ramp: the firmware moves the gain in a straight line, one step a
+     * hardware tick, and writes the voice's level as it goes. */
+    memset((void *)contexts, 0, sizeof(contexts));
+    memset(gain_ramps, 0, sizeof(gain_ramps));
+    gain_ramps_live = 0;
+    gain_ramp_clock = clock_value = 1000;
+    volatile afx_runtime_slot_t *ramped = &contexts[10];
+    const uint32_t ramped_ref = AFX_MAKE_HANDLE(10, 1);
+    ramped->reference = ramped_ref; ramped->state = AFX_PARKED; ramped->channels = 1; ramped->gain = 255;
+    voice_flags[0] = VOICE_LATCHED; voice_lane_gain[0] = 255; voice_base_mix[0] = 0x0024;
+    assert(divide(200u << 16, 100) == 131072 && divide(7, 2) == 3 && divide(0, 9) == 0 &&
+           divide(UINT32_MAX, 1) == UINT32_MAX);
+    set_instance_gain(ramped_ref, AFX_GAIN_RAMP_VALUE(55, 100));
+    assert(gain_ramps_live == 1 && ramped->gain == 255); /* Nothing moves within the tick. */
+    gain_ramps_move();
+    assert(ramped->gain == 255);
+    clock_value += 1; gain_ramps_move();
+    assert(ramped->gain == 253 && registers[0][AFX_FIELD_TOTAL_LEVEL] == projected_mix(0, 253));
+    clock_value += 49; gain_ramps_move(); /* A late pass moves as far as the clock came. */
+    assert(ramped->gain == 155 && registers[0][AFX_FIELD_TOTAL_LEVEL] == projected_mix(0, 155));
+    clock_value += 49; gain_ramps_move();
+    assert(ramped->gain == 57 && gain_ramps_live == 1);
+    clock_value += 1; gain_ramps_move(); /* The last tick lands on the target and frees the entry. */
+    assert(ramped->gain == 55 && !gain_ramps_live && registers[0][AFX_FIELD_TOTAL_LEVEL] == projected_mix(0, 55));
+    /* Upwards, and a pass that comes after the ramp's end lands on the target too. */
+    set_instance_gain(ramped_ref, AFX_GAIN_RAMP_VALUE(0, 0));
+    set_instance_gain(ramped_ref, AFX_GAIN_RAMP_VALUE(255, 3));
+    clock_value += 1; gain_ramps_move();
+    assert(ramped->gain == 85);
+    clock_value += 1; gain_ramps_move();
+    assert(ramped->gain == 170);
+    clock_value += 40; gain_ramps_move();
+    assert(ramped->gain == 255 && !gain_ramps_live);
+    /* A ramp under way is replaced from where it is: by another ramp, or by a
+     * plain gain, which sets at once. A ramp to the gain it has is no ramp. */
+    set_instance_gain(ramped_ref, AFX_GAIN_RAMP_VALUE(55, 100));
+    clock_value += 50; gain_ramps_move();
+    assert(ramped->gain == 155);
+    set_instance_gain(ramped_ref, AFX_GAIN_RAMP_VALUE(255, 100));
+    assert(gain_ramps_live == 1 && ramped->gain == 155);
+    clock_value += 50; gain_ramps_move();
+    assert(ramped->gain == 205);
+    set_instance_gain(ramped_ref, 40);
+    assert(ramped->gain == 40 && !gain_ramps_live && registers[0][AFX_FIELD_TOTAL_LEVEL] == projected_mix(0, 40));
+    set_instance_gain(ramped_ref, AFX_GAIN_RAMP_VALUE(40, 100));
+    assert(!gain_ramps_live);
+    /* More ticks than a ramp can have, and a stale handle, change nothing. */
+    set_instance_gain(ramped_ref, AFX_GAIN_RAMP_VALUE(200, AFX_GAIN_RAMP_MAX_TICKS + 1u));
+    set_instance_gain(AFX_MAKE_HANDLE(10, 2), AFX_GAIN_RAMP_VALUE(200, 10));
+    assert(ramped->gain == 40 && !gain_ramps_live);
+    /* A ramp ends with its instance: the slot's next instance does not inherit it. */
+    set_instance_gain(ramped_ref, AFX_GAIN_RAMP_VALUE(200, 100));
+    assert(gain_ramps_live == 1);
+    complete(10, ramped, AFX_DONE, AFX_OK, 0);
+    assert(!gain_ramps_live && !ramped->reference);
+    ramped->reference = AFX_MAKE_HANDLE(10, 2); ramped->gain = 255;
+    clock_value += 10; gain_ramps_move();
+    assert(ramped->gain == 255);
+    /* A STOP ends it as well. */
+    ramped->state = AFX_PARKED; ramped->channels = 1;
+    set_instance_gain(ramped->reference, AFX_GAIN_RAMP_VALUE(0, 100));
+    assert(gain_ramps_live == 1);
+    lifecycle(AFX_CMD_STOP, AFX_MAKE_HANDLE(10, 2), 77);
+    assert(!gain_ramps_live && !ramped->reference && last_state == AFX_DONE && last_sequence == 77);
+    ramped->reference = AFX_MAKE_HANDLE(10, 3); ramped->gain = 255;
+    clock_value += 10; gain_ramps_move();
+    assert(ramped->gain == 255);
+    /* Every entry taken: one more gain is set at once, and an entry that
+     * ends is free for the next. */
+    for (uint32_t i = 0; i < AFX_MAX_GAIN_RAMPS; ++i) {
+        contexts[20 + i].reference = AFX_MAKE_HANDLE(20 + i, 1); contexts[20 + i].gain = 255;
+        set_instance_gain(AFX_MAKE_HANDLE(20 + i, 1), AFX_GAIN_RAMP_VALUE(0, 10 + i));
+    }
+    assert(gain_ramps_live == AFX_MAX_GAIN_RAMPS);
+    set_instance_gain(ramped->reference, AFX_GAIN_RAMP_VALUE(7, 100));
+    assert(ramped->gain == 7 && gain_ramps_live == AFX_MAX_GAIN_RAMPS);
+    clock_value += 10; gain_ramps_move();
+    assert(contexts[20].gain == 0 && gain_ramps_live == AFX_MAX_GAIN_RAMPS - 1u && contexts[21].gain == 23);
+    set_instance_gain(ramped->reference, AFX_GAIN_RAMP_VALUE(107, 100));
+    assert(ramped->gain == 7 && gain_ramps_live == AFX_MAX_GAIN_RAMPS);
+    clock_value += 100; gain_ramps_move();
+    assert(ramped->gain == 107 && !gain_ramps_live);
+    for (uint32_t i = 0; i < AFX_MAX_GAIN_RAMPS; ++i) assert(contexts[20 + i].gain == 0);
 }
 '''
 with tempfile.TemporaryDirectory() as directory:

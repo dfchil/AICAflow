@@ -49,6 +49,8 @@ void afx_host_firmware_boot(aica_t *chip) {
     memset(voice_base_dsp_send, 0, sizeof(voice_base_dsp_send));
     dsp_owner = dsp_delay_base = dsp_delay_bytes = 0;
     keyon_waiting = 0;
+    memset(gain_ramps, 0, sizeof(gain_ramps));
+    gain_ramp_clock = gain_ramps_live = 0;
     /* The layout the uploaded image's linker placed, from its info block. */
     g_asset_base = read_word(chip, AFX_FIRMWARE_INFO_OFFSET + offsetof(afx_firmware_info_t, asset_base));
     g_private_end = read_word(chip, AFX_FIRMWARE_INFO_OFFSET + offsetof(afx_firmware_info_t, private_end));

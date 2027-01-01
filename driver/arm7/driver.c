@@ -59,6 +59,18 @@ static uint16_t voice_base_dsp_send[AFX_AICA_CHANNEL_COUNT];
  * alone and one write starts them on the same sample: a stream's channels,
  * a chord. */
 static uint32_t keyon_waiting;
+/* An instance's gain on its way to a target. The main loop moves it once a
+ * hardware tick, so the SH-4 says where to and how long and no more. */
+typedef struct {
+    int32_t gain_q16; /* The gain now, 16.16. */
+    int32_t step_q16; /* Its change per hardware tick. */
+    uint16_t ticks; /* Ticks left; the last one lands on the target. */
+    uint8_t slot; /* Runtime slot index + 1; zero marks a free entry. */
+    uint8_t target;
+} gain_ramp_t;
+static gain_ramp_t gain_ramps[AFX_MAX_GAIN_RAMPS];
+static uint32_t gain_ramp_clock; /* The hardware tick the ramps were last moved to. */
+static uint32_t gain_ramps_live;
 static uint32_t dsp_owner;
 static uint32_t dsp_delay_base, dsp_delay_bytes;
 extern void arm_fiq_enable(void);
@@ -333,9 +345,18 @@ static uint32_t stream_position(uint32_t index, const volatile afx_runtime_slot_
     if (context->flags & AFX_FLAG_POOL) x = song_executor(context, song_control(context)->newest);
     return AFX_SONG_POSITION(song_position[index], x->pc - x->image_base - x->stream_start);
 }
+static void gain_ramp_drop(uint32_t index) {
+    for (uint32_t i = 0; gain_ramps_live && i < AFX_MAX_GAIN_RAMPS; ++i) {
+        if (gain_ramps[i].slot != index + 1u) continue;
+        gain_ramps[i].slot = 0;
+        --gain_ramps_live;
+        return;
+    }
+}
 static void complete(uint32_t index, volatile afx_runtime_slot_t *context,
                      uint32_t state, uint32_t result, uint32_t detail) {
     uint32_t reference = context->reference;
+    gain_ramp_drop(index);
     uint32_t sequence = context->sequence;
     uint32_t position = stream_position(index, context);
     uint32_t deadline = context->deadline;
@@ -900,6 +921,7 @@ static void lifecycle(uint32_t opcode, uint32_t reference, uint32_t sequence) {
         return;
     }
     if (opcode == AFX_CMD_STOP) {
+        gain_ramp_drop(index);
         keyoff(context);
             clear_words((volatile uint32_t *)context, sizeof(*context) / 4);
         publish(index, reference, AFX_DONE, sequence, AFX_OK, 0, 0, 0);
@@ -1056,11 +1078,7 @@ static void patch(uint32_t reference, uint32_t flags, const afx_cmd_t *command) 
     patch_fields(reference, command->sequence, AFX_PATCH_TARGET_CHANNEL(target), mask,
                  (const uint8_t *)words, count);
 }
-static void set_instance_gain(uint32_t reference, uint32_t gain) {
-    uint32_t index = reference_index(reference);
-    if (index >= AFX_MAX_FLOW_SLOTS || gain > 255) return;
-    volatile afx_runtime_slot_t *context = &contexts[index];
-    if (context->reference != reference) return;
+static void apply_instance_gain(volatile afx_runtime_slot_t *context, uint32_t gain) {
     context->gain = (uint8_t)gain;
     if (context->flags & AFX_FLAG_POOL)
         song_executor(context, 0)->gain = song_executor(context, 1)->gain = (uint8_t)gain;
@@ -1070,6 +1088,69 @@ static void set_instance_gain(uint32_t reference, uint32_t gain) {
             write_projection(physical, 1u << AFX_FIELD_TOTAL_LEVEL, (uint8_t)gain);
         }
     }
+}
+/* Every ramp as far as the clock has come. The registers are written only
+ * when a gain's whole value changed. */
+static void gain_ramps_move(void) {
+    uint32_t now = *CLOCK, elapsed = now - gain_ramp_clock;
+    gain_ramp_clock = now;
+    if (!gain_ramps_live || !elapsed) return;
+    for (uint32_t i = 0; i < AFX_MAX_GAIN_RAMPS; ++i) {
+        gain_ramp_t *ramp = &gain_ramps[i];
+        if (!ramp->slot) continue;
+        volatile afx_runtime_slot_t *context = &contexts[ramp->slot - 1u];
+        uint32_t gain;
+        if (elapsed >= ramp->ticks) {
+            gain = ramp->target;
+            ramp->slot = 0;
+            --gain_ramps_live;
+        } else {
+            ramp->ticks = (uint16_t)(ramp->ticks - elapsed);
+            ramp->gain_q16 += ramp->step_q16 * (int32_t)elapsed;
+            gain = (uint32_t)ramp->gain_q16 >> 16;
+        }
+        if (gain != context->gain) apply_instance_gain(context, gain);
+    }
+}
+/* numerator / denominator, for a denominator above zero: the freestanding
+ * firmware has no library divide. Once per ramp. */
+static uint32_t divide(uint32_t numerator, uint32_t denominator) {
+    uint32_t quotient = 0, rest = 0;
+    for (uint32_t bit = 32; bit--;) {
+        rest = (rest << 1) | ((numerator >> bit) & 1u);
+        if (rest >= denominator) {
+            rest -= denominator;
+            quotient |= 1u << bit;
+        }
+    }
+    return quotient;
+}
+static void set_instance_gain(uint32_t reference, uint32_t value) {
+    uint32_t index = reference_index(reference);
+    uint32_t gain = value & 0xffu, ticks = value >> 8;
+    if (index >= AFX_MAX_FLOW_SLOTS || ticks > AFX_GAIN_RAMP_MAX_TICKS) return;
+    volatile afx_runtime_slot_t *context = &contexts[index];
+    if (context->reference != reference) return;
+    gain_ramp_drop(index);
+    if (ticks && gain != context->gain) {
+        gain_ramps_move(); /* The new ramp starts at this tick, not the last pass's. */
+        for (uint32_t i = 0; i < AFX_MAX_GAIN_RAMPS; ++i) {
+            gain_ramp_t *ramp = &gain_ramps[i];
+            if (ramp->slot) continue;
+            uint32_t from = context->gain;
+            uint32_t step = divide((gain > from ? gain - from : from - gain) << 16, ticks);
+            ramp->gain_q16 = (int32_t)((from << 16) | 0x8000u); /* Rounds to the nearest gain. */
+            ramp->step_q16 = gain > from ? (int32_t)step : -(int32_t)step;
+            ramp->ticks = (uint16_t)ticks;
+            ramp->slot = (uint8_t)(index + 1u);
+            ramp->target = (uint8_t)gain;
+            ++gain_ramps_live;
+            return;
+        }
+        /* Every entry is taken: the host counts them too, so this is its
+         * count running ahead of the clock. The gain is set at once. */
+    }
+    apply_instance_gain(context, gain);
 }
 static void set_instance_tempo(uint32_t reference, uint32_t period_q8_8) {
     uint32_t index = reference_index(reference);
@@ -1241,6 +1322,7 @@ static void drain_commands(void) {
 /* One pass of the main loop. */
 #define MAIN_LOOP_PASS() do { \
         drain_commands(); \
+        gain_ramps_move(); \
         for (uint32_t index = 0; index < AFX_MAX_FLOW_SLOTS; ++index) service(index); \
         STATUS->timer_ticks = *CLOCK; \
         ++STATUS->heartbeat; \

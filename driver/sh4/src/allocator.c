@@ -113,6 +113,7 @@ bool allocator_reset(uint32_t dynamic_base) {
     g_available_channels = UINT64_MAX;
     g_live_slots = g_recycles_held = 0;
     g_endings_held = 0;
+    g_gain_ramps = 0;
     g_dsp_scene = false;
     g_dsp_ring = g_dsp_ring_bytes = 0;
     g_dsp_ring_placed = false;
