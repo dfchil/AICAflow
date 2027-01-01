@@ -50,10 +50,11 @@ int afx_stream_open(const afx_stream_config_t *config, afx_stream_t **out_stream
 int afx_stream_close(afx_stream_t *stream);
 
 /* Starts playing the ring from its beginning. Write first: whatever of the
- * ring is not written yet plays as silence. */
+ * ring is not written yet plays as silence after afx_stream_open(), and
+ * after a stop as what the ring held before it. */
 int afx_stream_start(afx_stream_t *stream);
-/* Stops playing and discards what was written. The next start plays from the
- * ring's beginning again. */
+/* Stops playing and discards what was written. The ring is not cleared. The
+ * next start plays from the ring's beginning again. */
 int afx_stream_stop(afx_stream_t *stream);
 
 /* The calls from here to afx_stream_underruns() take no lock and do not
