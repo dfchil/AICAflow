@@ -10,9 +10,12 @@ enum {
     STREAM_DEFAULT_FRAMES = 16384,
     STREAM_MIN_FRAMES = 1024,
     STREAM_TICK_SAMPLES = 256 - AFX_TIMER_RELOAD, /* Output samples in one firmware timer tick. */
-    /* The executor keys the voices on in its pass for the start tick; allow
-     * it to be this many ticks late before data it has not played is overwritten. */
-    STREAM_LATE_TICKS = 1,
+    /* Only data played this many ticks ago is overwritten. The executor keys
+     * the voices on in its pass for the start tick, some time after it: on a
+     * console the voice's own position was up to a tick behind what one tick
+     * here allows for, and new data reached it before it was played. In PCM
+     * that is a click; an ADPCM voice stays at a wrong level from there on. */
+    STREAM_LATE_TICKS = 4,
     /* After an underrun, writing resumes this many ticks ahead of the play position. */
     STREAM_LEAD_TICKS = 4,
     STREAM_BANK_ID = 0x4d525453u, /* "STRM" */

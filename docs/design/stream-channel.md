@@ -24,8 +24,9 @@ host/firmware ABI are unchanged.
   ones there.
 - The play position is computed from the firmware's timer tick since the
   instance's start tick, 44 output samples to a tick, scaled by the pitch
-  word. Both run off the AICA's sample clock. Writing stays one tick behind
-  the computed position, for a late key-on. Each call looks at the tick
+  word. Both run off the AICA's sample clock. Writing stays four ticks behind
+  the computed position: a voice is keyed on a little after its start tick,
+  and on a console one tick let new data overtake it by up to 45 samples. Each call looks at the tick
   once at most, and a transfer's completion once for all streams: a call
   is short against a tick, and an older tick only makes the room to write
   smaller.
