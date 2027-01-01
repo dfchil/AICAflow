@@ -427,6 +427,14 @@ the commit history.
 
 ### Fixed
 
+- The splash screen's sound no longer ends in a cut after a skip. The skip
+  sent a gain each frame (31 commands, about 0.30 ms of SH-4 time in all)
+  and turned the DSP off while its rings still sounded, at about a quarter
+  of the whole splash's level. Now it sends one `afx_instance_gain_ramp()` over
+  the first 0.35 s of the picture's half second and damps the DSP's seven
+  loops, a coefficient each, so the rings die by themselves: one command
+  and seven register words (about 0.035 ms), and the level when the DSP is
+  turned off is 1-2 % (console, 1 January 2027, four skips).
 - `afx_init()` and `afx_shutdown()` leave the sound chip silent and the DSP
   stopped. A program that quit with its DSP scene on left the outputs open
   and DC in EFREG (0x7fef); the next program's KOS `spu_init()` turned the

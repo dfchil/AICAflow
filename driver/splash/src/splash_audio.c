@@ -157,10 +157,35 @@ bool splash_audio_ended(void) {
   return state == AFX_DONE || state == AFX_ERROR;
 }
 
-void splash_audio_gain(uint8_t gain) {
-  if (instance) {
-    (void)afx_instance_gain(instance, gain);
+/* A loop's gain for a ring of `seconds` (60 dB down), its delay in samples. */
+static int16_t ring_gain(float samples, float seconds, float scale) {
+  const float g = seconds > 0.0f ? expf(-6.9078f * samples / (44100.0f * seconds)) : 0.0f;
+  return (int16_t)(lroundf(g * scale * 4096.0f) * 8);
+}
+
+/* Damps every loop, the resonators' and the room's combs', to ring for
+ * `seconds`: one coefficient each, written once, and the DSP rings out by
+ * itself. The steps are resonator_room's (82 + 8k + 4) and the small room's
+ * in afx_dsp_program_room (24 + 12i + 7, with these comb lengths). */
+static int damp_rings(float seconds) {
+  static const float res_period[RES_COUNT] = {44100.0f / 87.307f, 44100.0f / 130.813f, 44100.0f / 220.0f};
+  static const float room_length[4] = {1153.0f, 1429.0f, 1777.0f, 2089.0f};
+  int result = AFX_OK;
+  for (uint8_t k = 0; !result && k < RES_COUNT; ++k) {
+    result = afx_dsp_scene_coefficient((uint8_t)(82 + 8 * k + 4), ring_gain(res_period[k], seconds, (float)RES_DAMP));
   }
+  for (uint8_t i = 0; !result && i < 4; ++i) {
+    result = afx_dsp_scene_coefficient((uint8_t)(24 + 12 * i + 7), ring_gain(room_length[i], seconds, 1.0f));
+  }
+  return result;
+}
+
+int splash_audio_fade(uint32_t ticks, float ring_seconds) {
+  int result = scene_installed ? damp_rings(ring_seconds) : AFX_OK;
+  if (!result && instance) {
+    result = afx_instance_gain_ramp(instance, 0, ticks);
+  }
+  return result;
 }
 
 /* A flow or bank still in use is freed once its instance is recycled. */

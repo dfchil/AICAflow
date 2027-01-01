@@ -41,12 +41,24 @@
 #define SOUND_TAIL_MAX 2.0f
 /* A skip fades out over this long. */
 #define SKIP_SECONDS 0.5f
+/* The sound's fade is counted in the sound chip's ticks of 44 samples, a
+ * little under a millisecond each. */
+#define FADE_TICKS_PER_SECOND 1000.0f
+/* The sound is down this far into the skip's fade; the rest is for the
+ * DSP's rings to die in, so the sound is over when the picture is and the
+ * DSP is turned off. */
+#define SKIP_SOUND_PART 0.7f
+/* The rings are damped to die (60 dB) in this part of the skip's fade. On
+ * the console a shorter time is heard as a step down where the skip begins;
+ * with this one the level at the end is 1-2 % of the whole splash's. */
+#define SKIP_RING_PART 0.6f
 
 typedef struct {
   bool active;
   bool sound;   /* the sound is loaded and playing */
   bool started; /* the first update has been */
   bool skip_asked, skipped;
+  bool sound_fading; /* the skip's fade of the sound has been sent */
   bool (*ready)(void *user);
   void *user;
   bool released; /* ready has said yes, or there is no ready */
@@ -322,9 +334,12 @@ bool afx_splash_update(float seconds) {
   s.fade_q = t >= s.picture_end ? 0 : (int32_t)(fade * 256.0f + 0.5f);
   s.word_q = (int32_t)((float)s.fade_q * splash_word_fade(t) + 0.5f);
   if (s.sound) {
-    if (s.skipped) {
-      const float left = splash_clamp((s.fade_out_end - t) / SKIP_SECONDS, 0.0f, 1.0f);
-      splash_audio_gain((uint8_t)lroundf(255.0f * left * left));
+    if (s.skipped && !s.sound_fading) {
+      /* Said once: the sound side turns the sound down by itself, and the
+       * rings, damped, die in what is left of the picture's fade. */
+      const float left = splash_clamp(s.fade_out_end - t, 0.0f, SKIP_SECONDS);
+      s.sound_fading = splash_audio_fade((uint32_t)(left * SKIP_SOUND_PART * FADE_TICKS_PER_SECOND),
+                                         left * SKIP_RING_PART) == AFX_OK;
     }
     if (s.flow_ended < 0.0f && splash_audio_ended()) {
       s.flow_ended = s.clock;
