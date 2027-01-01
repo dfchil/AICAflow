@@ -173,6 +173,17 @@ while a voice is running/parked. Host-built SFX protect their immutable sample
 binding and reject sample-address/loop changes and raw seek/rebuild. Use a
 new bound flow when replacing that sample.
 
+`afx_instance_gain()` sets an instance's gain at once.
+`afx_instance_gain_ramp(instance, gain, ticks)` moves it there in a straight
+line over `ticks` hardware ticks (44 samples each, a little under a
+millisecond): the program says it once and the ARM7 steps the gain on its own
+clock, so a fade costs the game one call and no thread. The voice stays keyed
+on, so the gain can rise again, and a later gain or ramp takes over from the
+gain reached. Sixteen instances can ramp at a time; one more is refused with
+`AFX_BUSY`. Use it for a course that is known when it starts, such as a fade
+out; a value that follows the game's state from frame to frame is a plain
+gain or PATCH each time it changes.
+
 Runtime lane modifiers are persistent SH4-controlled grouping modifiers
 (gain/mute/pan/send/pitch) on authored lane maps. These are distinct from ordinary
 timed PATCH operations in the control stream.

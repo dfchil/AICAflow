@@ -7,6 +7,21 @@ the commit history.
 
 ### Added
 
+- `afx_instance_gain_ramp()`, firmware ABI 18: an instance's gain moves to a
+  target in a straight line over a number of hardware ticks, and the ARM7
+  steps it on its own clock, so a fade is one two-word command and no SH-4
+  work while it runs. INSTANCE_GAIN's value carries the ticks above the gain
+  (`AFX_GAIN_RAMP_VALUE`); zero ticks is the gain at once, as before. The
+  voice stays keyed on, so the gain can rise again, and a later gain or ramp
+  takes over from the gain reached. The firmware steps 16 ramps at a time
+  (`AFX_MAX_GAIN_RAMPS`, 12 bytes each, 616 bytes of code); the SH-4 refuses
+  a 17th with `AFX_BUSY`. On a console on 1 January 2027, a game's engine
+  loop faded over 67 ticks fell in a straight line to silence in about
+  72 ms (level in 10 ms windows: 91, 81, 68, 58, 43, 31, 11, 1, 0 % of the
+  level before); 22 ramps a match took about 10 µs a call, and the ARM7's
+  largest lateness and its main loop's passes a tick were the same with and
+  without ramps. Checked on the host (`driver/tests/test_arm7.py`,
+  `test_bank.c`, `driver/host/tests/test_host.c`).
 - Bank slots that empty and fill again while their flow plays, firmware
   ABI 17: `afx_flow_bank_unbind()` and `afx_flow_bank_bind()`, and
   `afx_flow_upload()` with `NULL` for slots 1–3. A NOTE whose slot is empty
@@ -412,6 +427,14 @@ the commit history.
 
 ### Fixed
 
+- The splash screen's sound no longer ends in a cut after a skip. The skip
+  sent a gain each frame (31 commands, about 0.30 ms of SH-4 time in all)
+  and turned the DSP off while its rings still sounded, at about a quarter
+  of the whole splash's level. Now it sends one `afx_instance_gain_ramp()` over
+  the first 0.35 s of the picture's half second and damps the DSP's seven
+  loops, a coefficient each, so the rings die by themselves: one command
+  and seven register words (about 0.035 ms), and the level when the DSP is
+  turned off is 1-2 % (console, 1 January 2027, four skips).
 - `afx_init()` and `afx_shutdown()` leave the sound chip silent and the DSP
   stopped. A program that quit with its DSP scene on left the outputs open
   and DC in EFREG (0x7fef); the next program's KOS `spu_init()` turned the

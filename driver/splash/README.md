@@ -174,7 +174,12 @@ compiler, `afx_c_compile_events`, as `afx_demo_assets` does.
 All of it is NOTE, PATCH and KEYOFF events on raw AICA register words: pitch
 glides, filter envelopes, pan, levels and DSP sends, played by the ARM7 from
 the flow by itself. It uses 57 channels; the SH4 starts it and, on a skip,
-fades it out.
+says once that it is to fade out (`afx_instance_gain_ramp`): the ARM7 turns
+it down in a straight line over the first 0.35 s of the picture's half
+second. The same moment the SH4 damps the DSP's loops, a coefficient each
+(seven words, written once), so the rings die by themselves (60 dB in
+0.3 s) and the DSP is turned off in silence: on a console the level when
+the picture ends is 1-2 % of the whole splash's.
 
 - **Bank:** a looped single-cycle soft sawtooth and a 64-frame sinc pulse
   (672 bytes). The bloom and the brass are the sawtooth, through different

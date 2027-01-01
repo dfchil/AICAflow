@@ -777,6 +777,47 @@ static void test_command_words(afx_asset_t flow) {
     assert(g_available_channels == UINT64_MAX);
 }
 
+static void test_gain_ramps(afx_asset_t flow) {
+    /* A ramp is the gain command with its ticks above the gain. The firmware
+     * steps AFX_MAX_GAIN_RAMPS at a time, and this side sends it no more: it
+     * counts each until its ticks and the slack are over by its own clock. */
+    const uint32_t tail = AFX_QUEUE_ADDR + offsetof(afx_cmd_queue_t, tail);
+    afx_instance_t instances[AFX_MAX_GAIN_RAMPS + 1u];
+    for (unsigned i = 0; i <= AFX_MAX_GAIN_RAMPS; ++i) {
+        assert(afx_instance_activate(flow, &instances[i]) == AFX_OK);
+        afx_write32(ram + tail, queue_head());
+    }
+    uint64_t step = clock_step;
+    clock_step = 0;
+    uint32_t at = queue_head();
+    assert(afx_instance_gain_ramp(instances[0], 40, 67) == AFX_OK && queue_head() == at + 1u);
+    assert(ring_word(at, 0) == AFX_CMD_WORD(AFX_CMD_INSTANCE_GAIN, 0, instances[0]));
+    assert(ring_word(at, 1) == (40u | 67u << 8) && ring_word(at, 1) == AFX_GAIN_RAMP_VALUE(40, 67));
+    assert(afx_instance_gain_ramp(instances[0], 40, AFX_GAIN_RAMP_MAX_TICKS + 1u) == -AFX_BAD_COMMAND);
+    assert(afx_instance_gain_ramp(instances[0], 40, AFX_GAIN_RAMP_MAX_TICKS) == AFX_OK);
+    assert(afx_instance_gain_ramp(instances[0], 40, 67) == AFX_OK);
+    for (unsigned i = 1; i < AFX_MAX_GAIN_RAMPS; ++i)
+        assert(afx_instance_gain_ramp(instances[i], 0, 67) == AFX_OK);
+    /* One more is refused before anything is sent; a plain gain is not. */
+    at = queue_head();
+    assert(afx_instance_gain_ramp(instances[AFX_MAX_GAIN_RAMPS], 0, 67) == -AFX_BUSY && queue_head() == at);
+    assert(afx_instance_gain(instances[AFX_MAX_GAIN_RAMPS], 9) == AFX_OK && ring_word(at, 1) == 9);
+    /* An instance's new ramp replaces its own; its plain gain ends it. */
+    assert(afx_instance_gain_ramp(instances[3], 255, 67) == AFX_OK);
+    assert(afx_instance_gain(instances[3], 255) == AFX_OK);
+    assert(afx_instance_gain_ramp(instances[AFX_MAX_GAIN_RAMPS], 0, 67) == AFX_OK);
+    assert(afx_instance_gain_ramp(instances[3], 0, 67) == -AFX_BUSY);
+    /* A ramp is counted until its ticks and the slack have passed. */
+    clock_ms += 67 + 32 - 1;
+    assert(afx_instance_gain_ramp(instances[3], 0, 67) == -AFX_BUSY);
+    clock_ms += 1;
+    assert(afx_instance_gain_ramp(instances[3], 0, 67) == AFX_OK);
+    clock_step = step;
+    afx_write32(ram + tail, queue_head());
+    for (unsigned i = 0; i <= AFX_MAX_GAIN_RAMPS; ++i)
+        release_instance_preserving_generation(AFX_HANDLE_INDEX(instances[i]));
+}
+
 static void firmware(uint8_t image[64]) {
     uint32_t manifest[] = {AFX_FIRMWARE_MAGIC, AFX_ABI_VERSION, AFX_LAYOUT_ID, 64, 64,
                            AFX_ASSET_MAX, AFX_PRIVATE_BASE + 64 * sizeof(afx_runtime_slot_t),
@@ -1825,6 +1866,7 @@ int main(int argc, char **argv) {
     test_replace(flow);
     test_enqueue_tail_cache(flow);
     test_command_words(flow);
+    test_gain_ramps(flow);
     test_release_when_idle(bank_data, flow_data);
     memset(seek_data, 0, sizeof(seek_data));
     afx_write32(seek_data, AFX_SEEK_MAGIC); afx_write32(seek_data + 4, AFX_SEEK_VERSION);

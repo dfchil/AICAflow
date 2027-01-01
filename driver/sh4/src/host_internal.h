@@ -132,6 +132,7 @@ static inline uint32_t afx_lowest_slot(uint64_t slots) {
 }
 extern uint32_t g_next_sequence, g_queue_head, g_queue_tail_seen;
 extern uint32_t g_endings_held; /* Instances whose STOP or PAUSE waits for room in the ring. */
+extern uint64_t g_gain_ramps; /* Instance slots counted as ramping their gain (instance.c). */
 extern bool g_dsp_scene, g_ready, g_lifecycle;
 extern uint32_t g_dsp_ring; /* DSP delay ring; retained until stop is acknowledged. */
 extern uint32_t g_dsp_ring_bytes; /* Bytes of the ring in use. */
